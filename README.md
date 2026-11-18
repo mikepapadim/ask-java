@@ -1,0 +1,111 @@
+# Ask Java
+
+An all-Java RAG app on one GPU. Ask a question about Java; the answer streams back with the JEPs it comes from.
+
+| Step | Runs on | What |
+|---|---|---|
+| Embed the question | GPU | Qwen3-Embedding-0.6B (Q8_0) in [jitLLM](https://github.com/beehive-lab/jitllm), on [TornadoVM](https://github.com/beehive-lab/TornadoVM) |
+| Search | CPU | a [JVector](https://github.com/datastax/jvector) graph over every chunk, **built on the GPU at start-up** by jvector-gpu (cuVS NN-Descent candidates + TornadoVM pruning kernels) |
+| Answer | GPU | Qwen3.8-27B (Q4_0) in jitLLM, through the [Quarkus LangChain4j](https://github.com/quarkiverse/quarkus-langchain4j) jitLLM provider |
+| App | CPU | Quarkus REST + server-sent events, a LangChain4j AI service, one HTML page |
+
+The knowledge base is every OpenJDK JEP page (about 500), cut into ~900-character chunks with their titles and links.
+No Python and no cloud API. The application code is Java, and so are both models' inference and the index.
+cuVS, which builds the index's candidate lists, is NVIDIA's C++ library, called from Java through TornadoVM.
+
+## Layout
+
+```
+src/main/java/javaone/ask/
+  corpus/Corpus.java              JEP HTML -> chunks (title, URL, text), chunks.tsv
+  embed/JitLLMEmbeddingModel.java a LangChain4j EmbeddingModel over jitLLM's EmbeddingSession
+  store/JVectorStore.java         the JVector graph: GPU build (TornadoGraphBuildAccelerator), CPU search
+  Indexer.java                    corpus -> vectors.f32 (run once)
+  Knowledge.java                  start-up: load chunks + vectors, build the graph, load the embedding model
+  JavaDocsRetriever.java          a LangChain4j ContentRetriever, with per-step timings
+  JavaExpert.java                 the @RegisterAiService that answers (streams a Multi<String>)
+  AskResource.java                GET /api/ask?q=... (SSE: sources, tokens, numbers), GET /api/status
+src/main/resources/META-INF/resources/index.html   the page
+bin/  env.sh build.sh index.sh run.sh cuvs-env.sh
+tools/fetch-jeps.sh               the JEP pages, one at a time, politely
+```
+
+## Requirements
+
+- An NVIDIA GPU with 24 GB (RTX 4090) or more. The 27B model takes about 16 GB, the embedding model about 0.7 GB.
+- JDK 25 (`sdk install java 25.0.2-open`).
+- A TornadoVM 8.1+ CUDA SDK for JDK 22+, with `TORNADOVM_HOME` pointing at it. It must include the cuVS provider
+  (`tornado-cuvs-*.jar` in `share/java/tornado`).
+- The models:
+  - `~/Qwen3.8-27B-Q4_0.gguf`, or set `ASK_CHAT_MODEL`;
+  - `~/models/Qwen3-Embedding-0.6B-Q8_0.gguf` from
+    [Qwen/Qwen3-Embedding-0.6B-GGUF](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF), or set
+    `ASK_EMBEDDING_MODEL`.
+- cuVS: `bin/cuvs-env.sh` downloads NVIDIA's `libcuvs-cu12` wheels once into `~/.jvector-gpu/cuvs` (pip only, used
+  as archives). Without cuVS the graph is built on the CPU and the app still works.
+
+## Dependencies that are not released yet
+
+Install these into `~/.m2` once. Each one names the PR it comes from.
+
+```bash
+# 1. jitLLM with EmbeddingSession  (beehive-lab/jitllm#274)
+git clone -b feat/embedding-session https://github.com/beehive-lab/jitllm.git
+(cd jitllm && mvn -DskipTests install)               # io.github.beehive-lab:jitllm:3.0.0-jdk22plus
+
+# 2. The Quarkus LangChain4j jitLLM provider for jitLLM 3.0.0  (quarkiverse/quarkus-langchain4j#3194)
+git clone -b jitllm/update-3.0.0 https://github.com/orionpapadakis/quarkus-langchain4j.git
+(cd quarkus-langchain4j && mvn -DskipTests -Denforcer.skip -Djitllm.version=3.0.0-jdk22plus \
+    -pl model-providers/jitllm/deployment -am install)   # quarkus-langchain4j-jitllm:999-SNAPSHOT
+
+# 3. JVector with the GraphBuildAccelerator SPI, and jvector-gpu  (datastax/jvector#783)
+git clone -b gpu-graph-build https://github.com/foosekis4j/jvector.git
+(cd jvector && mvn -DskipTests -pl jvector-base,jvector-gpu -am install)   # io.github.jbellis:jvector*:4.0.2-SNAPSHOT
+```
+
+## Run
+
+```bash
+export TORNADOVM_HOME=/path/to/tornadovm-8.1.x-jdk22plus-cuda
+bin/build.sh        # Quarkus app -> target/quarkus-app
+bin/index.sh        # fetches the JEPs if needed, embeds every chunk on the GPU -> data/
+bin/run.sh          # http://localhost:8080
+```
+
+`bin/index.sh` runs once; it prints chunks and tokens per second as it goes. `bin/run.sh` builds the JVector graph on
+the GPU, loads Qwen3-Embedding, and loads Qwen3.8-27B on the first question (the Quarkus provider loads lazily).
+
+Over SSH: `ssh -L 8080:localhost:8080 <gpu-box>`, then open http://localhost:8080 on the laptop.
+
+## What the page shows
+
+- **The answer** as it streams, with `[n]` citations. Hovering over one highlights its source.
+- **Sources:** the top five chunks, with their similarity and a link to the JEP.
+- **Where it ran:** each step, GPU or CPU, and how long it took:
+  - the question's embedding (ms);
+  - the JVector search (µs);
+  - the time to the first token;
+  - tokens per second.
+- **The header:** the GPU, its memory in use, and how long the graph took to build at start-up.
+
+## Configuration
+
+`src/main/resources/application.properties`:
+
+| Property | Default | |
+|---|---|---|
+| `quarkus.langchain4j.jitllm.chat-model.model-name` / `quantization` | `local/Qwen3.8-27B` / `Q4_0` | the chat model, found under `models/` (set up by `bin/run.sh`) |
+| `quarkus.langchain4j.jitllm.chat-model.device-memory` | `21GB` | TornadoVM's device budget, shared by both models |
+| `quarkus.langchain4j.jitllm.chat-model.max-tokens` | `6144` | context: prompt (5 sources) + answer |
+| `ask.embedding-model` | `$ASK_EMBEDDING_MODEL` | the embedding GGUF |
+| `ask.gpu-index` | `true` | build the JVector graph on the GPU (`false`: JVector's CPU build) |
+
+## Notes
+
+- **Embeddings:**
+  - the vector is Qwen3-Embedding's last-token hidden state, L2-normalised;
+  - queries get the model's instruction prefix (`Instruct: ... Query:`); documents don't;
+  - the graph uses dot product, which equals cosine on unit vectors.
+- **Answers:** the AI service is told to answer only from the numbered sources and to cite them. With nothing
+  relevant retrieved, it says so.
+- **One request at a time:** the Quarkus provider generates through one session.

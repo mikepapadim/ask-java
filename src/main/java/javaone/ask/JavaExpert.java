@@ -1,0 +1,24 @@
+package javaone.ask;
+
+import dev.langchain4j.service.SystemMessage;
+import dev.langchain4j.service.UserMessage;
+import io.quarkiverse.langchain4j.RegisterAiService;
+import io.smallrye.mutiny.Multi;
+import jakarta.enterprise.context.ApplicationScoped;
+
+/** The answering side: Qwen3.8-27B in jitLLM on the GPU, through the Quarkus LangChain4j jitLLM provider. */
+@RegisterAiService
+@ApplicationScoped
+public interface JavaExpert {
+
+    @SystemMessage("""
+            You are a Java expert. Answer the question using only the numbered sources from the OpenJDK \
+            documentation. Cite the sources you use as [1], [2] right after the sentence they support. \
+            If the sources do not answer the question, say that briefly. Be concise: a short paragraph or a \
+            few bullet points, with a small code example only when it helps.""")
+    @UserMessage("""
+            Sources:
+            {sources}
+            Question: {question}""")
+    Multi<String> ask(String question, String sources);
+}
