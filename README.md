@@ -21,7 +21,7 @@ cuVS, which builds the index's candidate lists, is NVIDIA's C++ library, called 
 | Start-up | 1.9 s, including the JVector graph built on the GPU (9,442 x 1024) in 1.1 s |
 | Embed a question | 7–15 ms warm (about 1 s for the first one) |
 | Search | 0.7–3 ms |
-| First answer token | about 2.2 s (the 27B model reads ~1,500 prompt tokens) |
+| First answer token | about 2.2 s (the 27B model reads the question and five sources first) |
 | Answer | about 47 tokens/s |
 
 ## Layout
