@@ -13,6 +13,17 @@ The knowledge base is every OpenJDK JEP page (about 500), cut into ~900-characte
 No Python and no cloud API. The application code is Java, and so are both models' inference and the index.
 cuVS, which builds the index's candidate lists, is NVIDIA's C++ library, called from Java through TornadoVM.
 
+## Measured (RTX 4090, JDK 25, TornadoVM 8.1.1-dev)
+
+| | |
+|---|---|
+| Index the corpus (`bin/index.sh`) | 9,442 chunks, 8.2M characters, embedded on the GPU in 80 s (about 23,000 tokens/s) |
+| Start-up | 1.9 s, including the JVector graph built on the GPU (9,442 x 1024) in 1.1 s |
+| Embed a question | 7–15 ms warm (about 1 s for the first one) |
+| Search | 0.7–3 ms |
+| First answer token | about 2.2 s (the 27B model reads ~1,500 prompt tokens) |
+| Answer | about 47 tokens/s |
+
 ## Layout
 
 ```
