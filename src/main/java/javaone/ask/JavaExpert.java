@@ -2,6 +2,7 @@ package javaone.ask;
 
 import dev.langchain4j.service.SystemMessage;
 import dev.langchain4j.service.UserMessage;
+import dev.langchain4j.service.V;
 import io.quarkiverse.langchain4j.RegisterAiService;
 import io.smallrye.mutiny.Multi;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -20,5 +21,5 @@ public interface JavaExpert {
             Sources:
             {sources}
             Question: {question}""")
-    Multi<String> ask(String question, String sources);
+    Multi<String> ask(@V("question") String question, @V("sources") String sources);
 }

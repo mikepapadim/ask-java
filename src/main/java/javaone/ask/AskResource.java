@@ -8,6 +8,7 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -48,24 +49,41 @@ public class AskResource {
                     "embedMillis", r.embedMillis(), "queryTokens", r.queryTokens(), "searchMicros", r.searchMicros(),
                     "indexSize", knowledge.store().size()));
             long t0 = System.nanoTime();
-            AtomicLong first = new AtomicLong();
-            AtomicInteger pieces = new AtomicInteger();
-            Multi<Event> tokens = expert.ask(question, JavaDocsRetriever.format(r.sources()))
-                    .onItem().invoke(t -> {
-                        if (pieces.getAndIncrement() == 0) first.set(System.nanoTime());
+            AtomicLong first = new AtomicLong(), last = new AtomicLong();
+            AtomicInteger tokens = new AtomicInteger();
+            // The jitLLM provider hands each decoded token to LangChain4j a character at a time: the characters of
+            // one token arrive together, so a gap of more than a millisecond starts the next token.
+            Multi<Event> answer = expert.ask(question, JavaDocsRetriever.format(r.sources()))
+                    .onItem().invoke(piece -> {
+                        long now = System.nanoTime();
+                        if (tokens.get() == 0) first.set(now);
+                        if (tokens.get() == 0 || now - last.get() > 1_000_000) tokens.incrementAndGet();
+                        last.set(now);
                     })
-                    .map(Event::token);
+                    // one event per 30 ms for the page, not one per character
+                    .group().intoLists().every(Duration.ofMillis(30))
+                    .filter(l -> !l.isEmpty())
+                    .map(l -> Event.token(String.join("", l)));
             Multi<Event> done = Multi.createFrom().item(() -> {
                 long end = System.nanoTime();
-                double genS = (end - first.get()) / 1e9;
+                double genS = (last.get() - first.get()) / 1e9;
                 return new Event("done", null, null, Map.of(
                         "ttftMillis", (first.get() - t0) / 1_000_000,
-                        "pieces", pieces.get(),
-                        "piecesPerSecond", pieces.get() > 1 && genS > 0 ? (pieces.get() - 1) / genS : 0,
+                        "tokens", tokens.get(),
+                        "tokensPerSecond", tokens.get() > 1 && genS > 0 ? (tokens.get() - 1) / genS : 0,
                         "totalMillis", (end - t0) / 1_000_000));
             });
-            return Multi.createBy().concatenating().streams(Multi.createFrom().item(sources), tokens, done);
-        }).runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
+            return Multi.createBy().concatenating().streams(Multi.createFrom().item(sources), answer, done);
+        }).onFailure().recoverWithItem(t -> new Event("error", rootMessage(t), null, null))
+                .runSubscriptionOn(Infrastructure.getDefaultWorkerPool());
+    }
+
+    /** The first line of the deepest cause's message: what the page shows when a request fails. */
+    static String rootMessage(Throwable t) {
+        Throwable c = t;
+        while (c.getCause() != null && c.getCause() != c) c = c.getCause();
+        String m = c.getMessage() != null ? c.getMessage() : c.getClass().getSimpleName();
+        return m.lines().findFirst().orElse(m).strip();
     }
 
     /** What runs where, for the page's header. */
@@ -77,7 +95,7 @@ public class AskResource {
         return Map.of(
                 "chunks", knowledge.chunks().size(),
                 "index", Map.of("where", rep.where(), "millis", rep.millis(), "size", rep.size(), "dimension", rep.dimension(), "detail", rep.detail()),
-                "embedding", Map.of("model", "Qwen3-Embedding-0.6B (Q8_0)", "loadMillis", knowledge.embedder().loadMillis, "dimension", knowledge.embedder().dimension()),
+                "embedding", Map.of("model", knowledge.embedder().name(), "loadMillis", knowledge.embedder().loadMillis, "dimension", knowledge.embedder().dimension()),
                 "gpu", Gpu.name(),
                 "java", Runtime.version().toString());
     }

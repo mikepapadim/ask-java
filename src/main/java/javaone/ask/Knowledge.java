@@ -48,7 +48,7 @@ public class Knowledge {
         LOG.infof("JVector graph: %,d x %d built on the %s in %,d ms (%s)", store.report.size(), store.report.dimension(),
                 store.report.where(), store.report.millis(), store.report.detail());
         embedder = new JitLLMEmbeddingModel(embeddingModel, 1024);
-        LOG.infof("Qwen3-Embedding on the GPU, loaded in %,d ms", embedder.loadMillis);
+        LOG.infof("%s on the GPU, loaded in %,d ms", embedder.name(), embedder.loadMillis);
     }
 
     void stop(@Observes ShutdownEvent e) {

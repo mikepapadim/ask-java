@@ -78,7 +78,7 @@
   <aside>
     <div class="card">
       <h2>Where it ran</h2>
-      <div class="stage idle" id="s-embed"><div class="where gpu">GPU</div><div class="what">Embed the question<small>Qwen3-Embedding-0.6B · jitLLM · TornadoVM</small></div><div class="num">–</div></div>
+      <div class="stage idle" id="s-embed"><div class="where gpu">GPU</div><div class="what">Embed the question<small id="s-embed-detail">jitLLM · TornadoVM</small></div><div class="num">–</div></div>
       <div class="stage idle" id="s-search"><div class="where cpu">CPU</div><div class="what">Search the index<small id="s-search-detail">JVector graph</small></div><div class="num">–</div></div>
       <div class="stage idle" id="s-first"><div class="where gpu">GPU</div><div class="what">Read sources, first token<small>Qwen3.8-27B · jitLLM · Quarkus LangChain4j</small></div><div class="num">–</div></div>
       <div class="stage idle" id="s-gen"><div class="where gpu">GPU</div><div class="what">Write the answer<small>Qwen3.8-27B, token by token</small></div><div class="num">–</div></div>
@@ -136,7 +136,7 @@ function ask() {
   ['s-embed', 's-search', 's-first', 's-gen'].forEach(id => set(id, '–', 'idle'));
   set('s-embed', '…', 'live');
   $('answer').innerHTML = '<span class="caret"></span>';
-  let text = '', t0 = performance.now(), tFirst = 0, pieces = 0;
+  let text = '', t0 = performance.now(), tFirst = 0;
   es = new EventSource('/api/ask?q=' + encodeURIComponent(q));
   es.onmessage = m => {
     const e = JSON.parse(m.data);
@@ -148,14 +148,17 @@ function ask() {
       sources(e.sources);
     } else if (e.type === 'token') {
       if (!tFirst) { tFirst = performance.now(); set('s-first', fmtMs(tFirst - t0), ''); }
-      pieces++; text += e.text; render(text, false);
-      const s = (performance.now() - tFirst) / 1000;
-      if (s > 0.3) set('s-gen', (pieces / s).toFixed(1) + ' tok/s', 'live');
+      text += e.text; render(text, false);
+      set('s-gen', 'writing…', 'live');
+    } else if (e.type === 'error') {
+      $('answer').innerHTML = '<span class="sub">The answer failed: ' + esc(e.text) + '</span>';
+      ['s-first', 's-gen'].forEach(id => set(id, '–', 'idle'));
+      es.close(); $('go').disabled = false;
     } else if (e.type === 'done') {
       render(text, true);
       set('s-first', fmtMs(e.stats.ttftMillis), '');
-      set('s-gen', e.stats.piecesPerSecond.toFixed(1) + ' tok/s', '');
-      $('foot').textContent = `${e.stats.pieces} tokens · ${fmtMs(e.stats.totalMillis)} end to end · no cloud API`;
+      set('s-gen', e.stats.tokensPerSecond.toFixed(1) + ' tok/s', '');
+      $('foot').textContent = `${e.stats.tokens} tokens · ${fmtMs(e.stats.totalMillis)} end to end · no cloud API`;
       es.close(); $('go').disabled = false; status();
     }
   };
@@ -169,6 +172,7 @@ async function status() {
     const g = s.gpu;
     $('badges').innerHTML = [`<span class="badge gpu">${esc(g.name)}</span>`, `<span class="badge">Java ${esc(s.java.split('+')[0])}</span>`,
       '<span class="badge">Quarkus · LangChain4j</span>', '<span class="badge">jitLLM · TornadoVM · JVector</span>'].join('');
+    $('s-embed-detail').textContent = `${s.embedding.model} · jitLLM · TornadoVM`;
     $('gpu').innerHTML = `Index: ${s.index.size.toLocaleString()} × ${s.index.dimension} vectors, graph built on the <b>${s.index.where}</b> at start-up in <b>${fmtMs(s.index.millis)}</b> (${esc(s.index.detail)}).`
       + (g.memoryTotalMiB ? `<div class="vram"><i style="width:${100 * g.memoryUsedMiB / g.memoryTotalMiB}%"></i></div>${(g.memoryUsedMiB / 1024).toFixed(1)} of ${(g.memoryTotalMiB / 1024).toFixed(0)} GB GPU memory: both models and the app` : '');
   } catch (e) { /* the page still works without the header */ }

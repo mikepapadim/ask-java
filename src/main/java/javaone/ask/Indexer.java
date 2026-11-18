@@ -28,11 +28,11 @@ public final class Indexer {
         System.out.printf("%,d chunks, %,d characters%n", chunks.size(), chars);
 
         try (var emb = new JitLLMEmbeddingModel(gguf, 1024)) {
-            System.out.printf("Qwen3-Embedding loaded on the GPU in %,d ms (dim %d)%n", emb.loadMillis, emb.dimension());
+            System.out.printf("%s loaded on the GPU in %,d ms (dim %d)%n", emb.name(), emb.loadMillis, emb.dimension());
             List<float[]> vecs = new ArrayList<>(chunks.size());
             long t0 = System.nanoTime(), tokens = 0;
             for (int i = 0; i < chunks.size(); i++) {
-                vecs.add(emb.embed(chunks.get(i).text()));
+                vecs.add(emb.vector(chunks.get(i).text()));
                 tokens += emb.lastTokens();
                 if ((i + 1) % 200 == 0 || i + 1 == chunks.size()) {
                     double s = (System.nanoTime() - t0) / 1e9;

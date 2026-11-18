@@ -28,28 +28,34 @@ public final class JitLLMEmbeddingModel implements EmbeddingModel, AutoCloseable
     private final LocalModel model;
     private final EmbeddingSession session;
     public final long loadMillis;
+    private final String name;
     private volatile long lastMillis;
     private volatile int lastTokens;
 
     public JitLLMEmbeddingModel(Path gguf, int contextLength) {
         long t0 = System.nanoTime();
         System.setProperty("use.tornadovm", "true");
-        this.model = LocalModels.load(gguf, ModelOptions.builder().contextLength(contextLength).build());
+        try {
+            this.model = LocalModels.load(gguf, ModelOptions.builder().contextLength(contextLength).build());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
         this.session = EmbeddingSession.open((TextGenerationModel) model);
         this.loadMillis = (System.nanoTime() - t0) / 1_000_000;
+        this.name = gguf.getFileName().toString().replaceFirst("\\.gguf$", "");
     }
 
     @Override
     public synchronized Response<List<Embedding>> embedAll(List<TextSegment> segments) {
         List<Embedding> out = new ArrayList<>(segments.size());
         for (TextSegment s : segments) {
-            out.add(Embedding.from(embed(s.text())));
+            out.add(Embedding.from(vector(s.text())));
         }
         return Response.from(out);
     }
 
     /** One text, as a document. */
-    public synchronized float[] embed(String text) {
+    public synchronized float[] vector(String text) {
         long t0 = System.nanoTime();
         float[] v = session.embed(text);
         lastMillis = (System.nanoTime() - t0) / 1_000_000;
@@ -59,10 +65,15 @@ public final class JitLLMEmbeddingModel implements EmbeddingModel, AutoCloseable
 
     /** A question, with the retrieval instruction in front. */
     public float[] embedQuery(String question) {
-        return embed(QUERY_PREFIX + question);
+        return vector(QUERY_PREFIX + question);
     }
 
-    /** Milliseconds of the last {@link #embed} on the GPU. */
+    /** The GGUF's name, without the extension. */
+    public String name() {
+        return name;
+    }
+
+    /** Milliseconds of the last {@link #vector} on the GPU. */
     public long lastMillis() {
         return lastMillis;
     }
