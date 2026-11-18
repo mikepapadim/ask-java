@@ -21,6 +21,10 @@ import javaone.ask.store.JVectorStore;
 public class JavaDocsRetriever implements ContentRetriever {
 
     public static final int TOP_K = 5;
+    /** Candidates fetched from the graph before diversification. */
+    static final int CANDIDATES = 40;
+    /** At most this many chunks of one JEP: five sources should be more than one JEP's paragraphs. */
+    static final int PER_SOURCE = 2;
 
     @Inject
     Knowledge knowledge;
@@ -44,13 +48,15 @@ public class JavaDocsRetriever implements ContentRetriever {
         long embedMs = emb.lastMillis();
         int qTokens = emb.lastTokens();
         long t0 = System.nanoTime();
-        List<JVectorStore.Hit> hits = knowledge.store().search(q, TOP_K);
+        List<JVectorStore.Hit> hits = knowledge.store().search(q, CANDIDATES);
         long searchUs = (System.nanoTime() - t0) / 1_000;
         List<Source> sources = new ArrayList<>();
-        int n = 1;
+        java.util.Map<String, Integer> perSource = new java.util.HashMap<>();
         for (var h : hits) {
             Corpus.Chunk c = knowledge.chunks().get(h.ordinal());
-            sources.add(new Source(n++, c.source(), c.title(), c.url(), h.score(), c.text()));
+            if (perSource.merge(c.source(), 1, Integer::sum) > PER_SOURCE) continue;
+            sources.add(new Source(sources.size() + 1, c.source(), c.title(), c.url(), h.score(), c.text()));
+            if (sources.size() == TOP_K) break;
         }
         return new Retrieval(sources, embedMs, qTokens, searchUs);
     }
