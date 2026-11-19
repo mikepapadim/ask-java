@@ -187,6 +187,17 @@ uses the cache only while it is newer than the build; after `bin/build.sh`, run 
 scripts start Java from an empty directory (`build/run`), because the TornadoVM argfile puts `.` on the module path
 and an AOT cache needs it empty. Train with the GPU free: the training run loads the 27B model.
 
+Measured with `bin/startup-race.sh` on the RTX 4090, three runs each, medians:
+
+| | ready (from `java`) | first question, first token |
+|---|---|---|
+| plain JVM | 2.95 s | 4.20 s |
+| Leyden AOT cache | 2.74 s (−7%) | 4.14 s (−1.5%) |
+
+The gain is small because most of both is GPU work that a class cache cannot skip: CUDA set-up, cuVS and the graph
+build at start-up, and loading 16 GB of weights onto the GPU for the first question. The JVM's own share, loading
+and linking the classes of Quarkus, LangChain4j, jitLLM and TornadoVM, is what the cache removes.
+
 ### Environment
 
 `bin/env.sh` sets these for every script. Override any of them before running:
