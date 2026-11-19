@@ -74,19 +74,67 @@ git clone -b gpu-graph-build https://github.com/foosekis4j/jvector.git
 (cd jvector && mvn -DskipTests -pl jvector-base,jvector-gpu -am install)   # io.github.jbellis:jvector*:4.0.2-SNAPSHOT
 ```
 
-## Run
+## Build and index (once)
 
 ```bash
 export TORNADOVM_HOME=/path/to/tornadovm-8.1.x-jdk22plus-cuda
-bin/build.sh        # Quarkus app -> target/quarkus-app
-bin/index.sh        # fetches the JEPs if needed, embeds every chunk on the GPU -> data/
-bin/run.sh          # http://localhost:8080
+bin/build.sh        # Quarkus app -> target/quarkus-app (again after any code change)
+bin/index.sh        # fetches the JEPs if needed, embeds every chunk on the GPU -> data/ (about 80 s)
 ```
 
-`bin/index.sh` runs once; it prints chunks and tokens per second as it goes. `bin/run.sh` builds the JVector graph on
-the GPU, loads Qwen3-Embedding, and loads Qwen3.8-27B on the first question (the Quarkus provider loads lazily).
+`bin/index.sh` prints chunks and tokens per second as it goes. Run it again only when the corpus changes.
 
-Over SSH: `ssh -L 8080:localhost:8080 <gpu-box>`, then open http://localhost:8080 on the laptop.
+## How to run
+
+On the GPU machine:
+
+```bash
+cd ask-java
+export TORNADOVM_HOME=/path/to/tornadovm-8.1.x-jdk22plus-cuda
+bin/run.sh
+```
+
+It is ready in about 2 seconds, when it prints `Listening on: http://0.0.0.0:8080`. Ctrl-C stops it. At start-up it
+builds the JVector graph on the GPU and loads Qwen3-Embedding. Qwen3.8-27B loads on the first question, because the
+Quarkus provider loads lazily, so the first answer takes a few seconds longer. After that, answers start in about
+2 seconds.
+
+Only one copy can run at a time, because the models take the GPU's memory. If port 8080 is busy, another copy is
+still running.
+
+### Open the page
+
+The app listens on every interface, port 8080.
+
+- **On the GPU machine, or a machine on its network:** http://localhost:8080, or `http://<gpu-machine-ip>:8080`
+  from another machine on that network.
+- **From anywhere else**, tunnel through the address you SSH into the GPU machine with, keep that session open,
+  and open http://localhost:8080:
+
+  ```bash
+  ssh -L 8080:localhost:8080 <user>@<gpu-machine-address>        # add -p <port> if SSH is not on 22
+  ```
+
+  If the laptop's port 8080 is taken, use `-L 9090:localhost:8080` and open http://localhost:9090.
+- **Without a browser:** query the API from the GPU machine itself. The answer comes back as server-sent events:
+  first the sources, then the answer, then the timings.
+
+  ```bash
+  curl -sN "localhost:8080/api/ask?q=What%20are%20virtual%20threads%3F"
+  curl -s localhost:8080/api/status        # GPU, index, models
+  ```
+
+### Environment
+
+`bin/env.sh` sets these for every script. Override any of them before running:
+
+| Variable | Default |
+|---|---|
+| `TORNADOVM_HOME` | required: the TornadoVM CUDA SDK for JDK 22+ |
+| `ASK_JAVA_HOME` | `~/.sdkman/candidates/java/25.0.2-open` |
+| `ASK_CHAT_MODEL` | `~/Qwen3.8-27B-Q4_0.gguf` |
+| `ASK_EMBEDDING_MODEL` | `~/models/Qwen3-Embedding-0.6B-Q8_0.gguf` |
+| `ASK_DEVICE_MEMORY` | `21GB`, TornadoVM's device budget for both models |
 
 ## What the page shows
 
