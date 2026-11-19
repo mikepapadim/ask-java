@@ -37,7 +37,7 @@ src/main/java/javaone/ask/
   JavaExpert.java                 the @RegisterAiService that answers (streams a Multi<String>)
   AskResource.java                GET /api/ask?q=... (SSE: sources, tokens, numbers), GET /api/status
 src/main/resources/META-INF/resources/index.html   the page
-bin/  env.sh build.sh index.sh run.sh cuvs-env.sh
+bin/  env.sh build.sh index.sh run.sh train-aot.sh startup-race.sh cuvs-env.sh, ask + AskCli.java (terminal client)
 tools/fetch-jeps.sh               the JEP pages, one at a time, politely
 ```
 
@@ -94,13 +94,56 @@ export TORNADOVM_HOME=/path/to/tornadovm-8.1.x-jdk22plus-cuda
 bin/run.sh
 ```
 
-It is ready in about 2 seconds, when it prints `Listening on: http://0.0.0.0:8080`. Ctrl-C stops it. At start-up it
-builds the JVector graph on the GPU and loads Qwen3-Embedding. Qwen3.8-27B loads on the first question, because the
+It is ready in about 2 seconds, when it prints `Listening on: http://0.0.0.0:8080`. Ctrl-C stops it. On start-up it
+prints what it did, step by step, and whether it used the Leyden AOT cache:
+
+```
+Ask Java: starting
+  1  corpus      9,442 chunks of 506 JEPs, with their vectors, from .../data                 106 ms
+  2  index       JVector graph over 9,442 x 1024 vectors, built on the GPU: cuVS NN-Descent candidates + TornadoVM pruning kernels   1,251 ms
+  3  embeddings  Qwen3-Embedding-0.6B-Q8_0 on the GPU (jitLLM + TornadoVM): turns each question into a vector   336 ms
+  4  answers     Qwen3.8-27B on the GPU (Quarkus LangChain4j jitLLM): loads with the first question
+
+  Java 25, Leyden AOT cache ask.aot: ready 2,723 ms after `java` started
+```
+
+Then it prints one line per question: where each step ran, how long it took, the JEPs it used, and the answer's speed.
+At start-up it builds the JVector graph on the GPU and loads Qwen3-Embedding. Qwen3.8-27B loads on the first question, because the
 Quarkus provider loads lazily, so the first answer takes a few seconds longer. After that, answers start in about
 2 seconds.
 
 Only one copy can run at a time, because the models take the GPU's memory. If port 8080 is busy, another copy is
 still running.
+
+### Ask from the terminal (SSH only, no browser)
+
+In a second terminal on the GPU machine:
+
+```bash
+bin/ask "How do I call a C function from Java without JNI?"     # one question
+bin/ask                                                         # ask in a loop; an empty line quits
+bin/ask --prompt "What are virtual threads?"                    # also print what Qwen3.8-27B was given
+```
+
+It shows the same four steps as the page, the sources with how close each one is, and the answer as it streams:
+
+```
+ 1 Understand the question    GPU Qwen3-Embedding: 35 tokens → 1 vector                   12 ms
+ 2 Find the right JEPs        CPU JVector: the closest of 9,442 paragraphs                1.2 ms
+
+   Sources (how close each is to the question in meaning)
+   [1] JEP 419: Foreign Function & Memory API (Second Incubator)   87% close  https://openjdk.org/jeps/419
+   ...
+ 3 Read the sources           GPU Qwen3.8-27B reads the question and the 5 sources        2.2 s
+
+   Answer
+   To call a C function from Java without JNI, use the Foreign Function & Memory API ... [4]
+
+ 4 Write the answer           GPU Qwen3.8-27B: 234 tokens, [n] = source n                47 tok/s
+```
+
+`bin/ask` is a single-file Java program (`bin/AskCli.java`) run by the `java` launcher. It talks to the app at
+`$ASK_URL`, default http://localhost:8080.
 
 ### Open the page
 
@@ -116,13 +159,33 @@ The app listens on every interface, port 8080.
   ```
 
   If the laptop's port 8080 is taken, use `-L 9090:localhost:8080` and open http://localhost:9090.
-- **Without a browser:** query the API from the GPU machine itself. The answer comes back as server-sent events:
-  first the sources, then the answer, then the timings.
+- **The raw API**, for scripts: `/api/ask` returns server-sent events: first the sources, then the answer, then
+  the timings.
 
   ```bash
   curl -sN "localhost:8080/api/ask?q=What%20are%20virtual%20threads%3F"
-  curl -s localhost:8080/api/status        # GPU, index, models
+  curl -s localhost:8080/api/status        # GPU, index, models, start-up
   ```
+
+The page explains itself:
+- four numbered steps that light up as they run, each with what it does, where it runs and how long it took;
+- the sources, with how close each one is;
+- the exact prompt the 27B model was given, under the answer;
+- how the process started, including whether Leyden was used.
+
+### Faster start-up with Leyden (JDK 25)
+
+```bash
+bin/train-aot.sh        # one training run: start-up, the GPU index build, both models, one question -> build/ask.aot
+bin/run.sh              # uses build/ask.aot from now on; ASK_AOT=0 bin/run.sh starts without it
+bin/startup-race.sh     # starts the app without and with the cache, and prints how long each took to be ready
+```
+
+The AOT cache (Project Leyden, `-XX:AOTCacheOutput` / `-XX:AOTCache`) holds the classes the training run loaded,
+already parsed, verified and linked, so the JVM maps them instead of finding and loading them again. `bin/run.sh`
+uses the cache only while it is newer than the build; after `bin/build.sh`, run `bin/train-aot.sh` again. The
+scripts start Java from an empty directory (`build/run`), because the TornadoVM argfile puts `.` on the module path
+and an AOT cache needs it empty. Train with the GPU free: the training run loads the 27B model.
 
 ### Environment
 

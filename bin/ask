@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Ask Java from the terminal (for SSH without a browser). Needs the app running (bin/run.sh) in another terminal.
+#   bin/ask "What are virtual threads?"     bin/ask (a loop)     bin/ask --prompt "..." (also shows the prompt)
+JAVA=${ASK_JAVA_HOME:-$HOME/.sdkman/candidates/java/25.0.2-open}/bin/java
+exec "$JAVA" "$(dirname "$0")/AskCli.java" "$@"

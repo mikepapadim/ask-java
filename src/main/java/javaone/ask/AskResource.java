@@ -11,6 +11,7 @@ import jakarta.ws.rs.core.MediaType;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.jboss.resteasy.reactive.RestStreamElementType;
@@ -31,6 +32,9 @@ public class AskResource {
     @Inject
     Knowledge knowledge;
 
+    /** The chat model loads with the first question (the provider is lazy): that answer starts later. */
+    private static final AtomicBoolean CHAT_MODEL_LOADED = new AtomicBoolean();
+
     /** One event on the stream; {@code type} says which fields are set. */
     public record Event(String type, String text, List<JavaDocsRetriever.Source> sources, Map<String, Object> stats) {
         static Event token(String t) {
@@ -45,15 +49,19 @@ public class AskResource {
     public Multi<Event> ask(@QueryParam("q") String question) {
         return Multi.createFrom().deferred(() -> {
             var r = retriever.retrieveTimed(question);
-            Event sources = new Event("sources", null, r.sources(), Map.of(
+            String context = JavaDocsRetriever.format(r.sources());
+            boolean cold = !CHAT_MODEL_LOADED.getAndSet(true);
+            // what the model is given, as the AI service's templates put it together
+            String prompt = "SYSTEM: " + JavaExpert.SYSTEM + "\n\nUSER: Sources:\n" + context + "Question: " + question;
+            Event sources = new Event("sources", prompt, r.sources(), Map.of(
                     "embedMillis", r.embedMillis(), "queryTokens", r.queryTokens(), "searchMicros", r.searchMicros(),
-                    "indexSize", knowledge.store().size()));
+                    "indexSize", knowledge.store().size(), "coldModel", cold));
             long t0 = System.nanoTime();
             AtomicLong first = new AtomicLong(), last = new AtomicLong();
             AtomicInteger tokens = new AtomicInteger();
             // The jitLLM provider hands each decoded token to LangChain4j a character at a time: the characters of
             // one token arrive together, so a gap of more than a millisecond starts the next token.
-            Multi<Event> answer = expert.ask(question, JavaDocsRetriever.format(r.sources()))
+            Multi<Event> answer = expert.ask(question, context)
                     .onItem().invoke(piece -> {
                         long now = System.nanoTime();
                         if (tokens.get() == 0) first.set(now);
@@ -67,10 +75,17 @@ public class AskResource {
             Multi<Event> done = Multi.createFrom().item(() -> {
                 long end = System.nanoTime();
                 double genS = (last.get() - first.get()) / 1e9;
+                double tps = tokens.get() > 1 && genS > 0 ? (tokens.get() - 1) / genS : 0;
+                long ttft = (first.get() - t0) / 1_000_000;
+                System.out.printf("Q %s%n  embed %d ms (GPU) · search %.1f ms over %,d chunks (CPU) · sources %s%n"
+                                + "  Qwen3.8-27B (GPU): first token %,d ms%s · %d tokens at %.1f tok/s%n",
+                        question, r.embedMillis(), r.searchMicros() / 1000.0, knowledge.store().size(),
+                        r.sources().stream().map(JavaDocsRetriever.Source::source).distinct().toList(),
+                        ttft, cold ? " (incl. loading the model)" : "", tokens.get(), tps);
                 return new Event("done", null, null, Map.of(
-                        "ttftMillis", (first.get() - t0) / 1_000_000,
+                        "ttftMillis", ttft,
                         "tokens", tokens.get(),
-                        "tokensPerSecond", tokens.get() > 1 && genS > 0 ? (tokens.get() - 1) / genS : 0,
+                        "tokensPerSecond", tps,
                         "totalMillis", (end - t0) / 1_000_000));
             });
             return Multi.createBy().concatenating().streams(Multi.createFrom().item(sources), answer, done);
@@ -97,6 +112,7 @@ public class AskResource {
                 "index", Map.of("where", rep.where(), "millis", rep.millis(), "size", rep.size(), "dimension", rep.dimension(), "detail", rep.detail()),
                 "embedding", Map.of("model", knowledge.embedder().name(), "loadMillis", knowledge.embedder().loadMillis, "dimension", knowledge.embedder().dimension()),
                 "gpu", Gpu.name(),
+                "startup", knowledge.startup(),
                 "java", Runtime.version().toString());
     }
 }

@@ -12,11 +12,14 @@ import jakarta.enterprise.context.ApplicationScoped;
 @ApplicationScoped
 public interface JavaExpert {
 
-    @SystemMessage("""
+    /** The instructions, also shown on the page under "What Qwen3.8-27B was given". */
+    String SYSTEM = """
             You are a Java expert. Answer the question using only the numbered sources from the OpenJDK \
             documentation. Cite the sources you use as [1], [2] right after the sentence they support. \
             If the sources do not answer the question, say that briefly. Be concise: a short paragraph or a \
-            few bullet points, with a small code example only when it helps.""")
+            few bullet points, with a small code example only when it helps.""";
+
+    @SystemMessage(SYSTEM)
     @UserMessage("""
             Sources:
             {sources}

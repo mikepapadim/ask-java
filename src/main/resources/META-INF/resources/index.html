@@ -6,99 +6,152 @@
 <title>Ask Java</title>
 <style>
   :root {
-    --bg: #0d1117; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --dim: #8b949e;
-    --java: #f89820; --blue: #5382a1; --gpu: #76b900; --cpu: #58a6ff; --violet: #a371f7;
+    --bg: #0d1117; --panel: #161b22; --panel2: #1c2230; --line: #2a313c; --text: #e6edf3; --dim: #8b949e;
+    --java: #f89820; --gpu: #76b900; --gpubg: #1f2d0a; --cpu: #58a6ff; --cpubg: #0c2340; --violet: #a371f7;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { padding: 22px 28px 10px; display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
-  h1 { margin: 0; font-size: 28px; letter-spacing: -0.5px; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 22px 28px 40px; }
+  @media (max-width: 760px) { .wrap { padding: 16px; } }
+  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: -0.5px; }
   h1 b { color: var(--java); }
-  .sub { color: var(--dim); }
   .badges { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
   .badge { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; color: var(--dim); }
   .badge.gpu { color: var(--gpu); border-color: #3b5c00; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; padding: 10px 28px 28px; }
-  @media (max-width: 960px) { main { grid-template-columns: 1fr; padding: 10px 16px; } header { padding: 16px; } }
+  .badge.leyden { color: var(--java); border-color: #6b4410; }
+  .intro { color: var(--dim); margin: 6px 0 18px; max-width: 900px; }
+  .intro b { color: var(--text); font-weight: 600; }
   form { display: flex; gap: 10px; }
   input { flex: 1; min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font-size: 18px; outline: none; }
   input:focus { border-color: var(--java); }
-  button { background: var(--java); color: #111; border: 0; border-radius: 10px; padding: 0 22px; font-weight: 700; font-size: 16px; cursor: pointer; }
+  button { background: var(--java); color: #111; border: 0; border-radius: 10px; padding: 0 24px; font-weight: 700; font-size: 16px; cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
-  .examples { margin: 10px 0 18px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .examples { margin: 10px 0 20px; display: flex; gap: 8px; flex-wrap: wrap; }
   .examples span { cursor: pointer; font-size: 14px; color: var(--dim); border: 1px dashed var(--line); border-radius: 8px; padding: 4px 10px; }
   .examples span:hover { color: var(--text); border-color: var(--dim); }
+
+  /* the pipeline: four steps, left to right */
+  .pipe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+  @media (max-width: 900px) { .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 520px) { .pipe { grid-template-columns: 1fr; } }
+  .step { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 12px; transition: border-color .2s, background .2s, opacity .2s; }
+  .step.idle { opacity: .55; }
+  .step.live { border-color: var(--java); background: var(--panel2); }
+  .step.done { border-color: #3a4352; }
+  .step .top { display: flex; align-items: center; gap: 8px; }
+  .num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; background: var(--line); color: var(--text); flex: none; }
+  .step.live .num { background: var(--java); color: #111; }
+  .step.done .num { background: #3a4352; }
+  .where { font-size: 11px; font-weight: 800; border-radius: 6px; padding: 2px 7px; margin-left: auto; }
+  .where.gpu { background: var(--gpubg); color: var(--gpu); }
+  .where.cpu { background: var(--cpubg); color: var(--cpu); }
+  .step h3 { margin: 0; font-size: 15px; }
+  .step p { margin: 6px 0 4px; font-size: 13px; color: var(--dim); min-height: 40px; }
+  .step .val { font-variant-numeric: tabular-nums; font-weight: 800; font-size: 20px; }
+  .step.live .val { color: var(--java); }
+  .step .how { font-size: 12px; color: var(--dim); }
+  .step.live .val::after { content: ""; display: inline-block; width: 10px; height: 10px; margin-left: 8px; border: 2px solid var(--java); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
-  #answer { min-height: 220px; font-size: 17px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 0 0 10px; }
+  #answer { min-height: 200px; font-size: 17px; }
   #answer pre { background: #0b0f14; border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 14px; }
   #answer code { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; color: #ffa657; }
   #answer pre code { color: var(--text); }
   .cite { display: inline-block; min-width: 20px; text-align: center; font-size: 12px; font-weight: 700; color: #111; background: var(--java); border-radius: 5px; padding: 0 4px; margin: 0 1px; cursor: pointer; vertical-align: 2px; }
   .caret { display: inline-block; width: 9px; height: 18px; background: var(--java); vertical-align: -3px; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 0 0 10px; }
-  .stage { display: grid; grid-template-columns: 54px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
-  .stage:last-child { border-bottom: 0; }
-  .where { font-size: 11px; font-weight: 800; text-align: center; border-radius: 6px; padding: 3px 0; }
-  .where.gpu { background: #1f2d0a; color: var(--gpu); }
-  .where.cpu { background: #0c2340; color: var(--cpu); }
-  .stage .what { font-size: 14px; }
-  .stage .what small { display: block; color: var(--dim); font-size: 12px; }
-  .stage .num { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 15px; text-align: right; }
-  .stage.live .num { color: var(--java); }
-  .stage.idle { opacity: .45; }
+  .hint { color: var(--dim); font-size: 13px; margin-top: 10px; }
   .src { padding: 10px 0; border-bottom: 1px solid var(--line); }
   .src:last-child { border-bottom: 0; }
   .src.hl { background: #2a1f0d; margin: 0 -10px; padding: 10px; border-radius: 8px; }
   .src a { color: var(--text); text-decoration: none; font-weight: 600; font-size: 14px; }
   .src a:hover { color: var(--java); }
   .src .n { color: #111; background: var(--java); border-radius: 5px; padding: 0 6px; font-size: 12px; font-weight: 800; margin-right: 6px; }
+  .src .sim { float: right; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
   .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 6px; }
   .bar i { display: block; height: 100%; background: var(--violet); border-radius: 2px; }
   .src p { margin: 6px 0 0; color: var(--dim); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  aside > .card + .card { margin-top: 16px; }
-  .foot { color: var(--dim); font-size: 13px; margin-top: 12px; }
-  .vram { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin-top: 6px; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; color: var(--dim); font-size: 14px; }
+  summary:hover { color: var(--text); }
+  details pre { white-space: pre-wrap; background: #0b0f14; border: 1px solid var(--line); border-radius: 8px; padding: 12px; font-size: 12.5px; max-height: 420px; overflow: auto; color: #c9d1d9; }
+  .boot { margin-top: 20px; }
+  .boot table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .boot td { padding: 7px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .boot tr:last-child td { border-bottom: 0; }
+  .boot td:first-child { width: 28px; color: var(--dim); }
+  .boot td.t { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 700; }
+  .vram { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 6px 0 2px; }
   .vram i { display: block; height: 100%; background: linear-gradient(90deg, var(--gpu), var(--java)); }
+  .dim { color: var(--dim); }
 </style>
 </head>
 <body>
+<div class="wrap">
 <header>
   <h1>Ask <b>Java</b></h1>
-  <span class="sub">every model, the index and the app: Java, on one GPU</span>
   <div class="badges" id="badges"></div>
 </header>
+<p class="intro">Ask a question about Java. The app <b>finds the paragraphs of the OpenJDK JEPs</b> that answer it, then
+  <b>Qwen3.8-27B writes an answer from them</b>, citing each one. The language models, the search index and the web app
+  all run in <b>one Java process on one GPU</b>: no Python, no cloud API.</p>
+
+<form id="f"><input id="q" autocomplete="off" placeholder="Ask about Java: virtual threads, records, FFM, Valhalla..." autofocus><button id="go">Ask</button></form>
+<div class="examples" id="examples"></div>
+
+<div class="pipe">
+  <div class="step idle" id="s1"><div class="top"><span class="num">1</span><h3>Understand the question</h3><span class="where gpu">GPU</span></div>
+    <p>Qwen3-Embedding turns the question into a vector of numbers that captures what it means.</p>
+    <div class="val">–</div><div class="how" id="s1-how">jitLLM · TornadoVM</div></div>
+  <div class="step idle" id="s2"><div class="top"><span class="num">2</span><h3>Find the right JEPs</h3><span class="where cpu">CPU</span></div>
+    <p>JVector finds the paragraphs whose vectors are closest: the ones that mean the same thing.</p>
+    <div class="val">–</div><div class="how" id="s2-how">JVector graph</div></div>
+  <div class="step idle" id="s3"><div class="top"><span class="num">3</span><h3>Read the sources</h3><span class="where gpu">GPU</span></div>
+    <p id="s3-text">Qwen3.8-27B reads the question and the five paragraphs found in step 2.</p>
+    <div class="val">–</div><div class="how">time to the first word of the answer</div></div>
+  <div class="step idle" id="s4"><div class="top"><span class="num">4</span><h3>Write the answer</h3><span class="where gpu">GPU</span></div>
+    <p>Qwen3.8-27B writes the answer word by word, citing the sources it used as [1], [2]...</p>
+    <div class="val">–</div><div class="how" id="s4-how">tokens per second</div></div>
+</div>
+
 <main>
   <section>
-    <form id="f"><input id="q" autocomplete="off" placeholder="Ask about Java: virtual threads, records, FFM, Valhalla..." autofocus><button id="go">Ask</button></form>
-    <div class="examples" id="examples"></div>
-    <div class="card" id="answer"><span class="sub">The answer streams here, with the JEPs it comes from.</span></div>
-    <div class="foot" id="foot"></div>
+    <div class="card"><h2>Answer</h2><div id="answer"><span class="dim">Ask a question, or click one of the examples above.</span></div>
+      <div class="hint" id="foot"></div></div>
+    <details id="prompt-box"><summary>What Qwen3.8-27B was given (the whole prompt)</summary><pre id="prompt">Nothing yet.</pre></details>
   </section>
   <aside>
     <div class="card">
-      <h2>Where it ran</h2>
-      <div class="stage idle" id="s-embed"><div class="where gpu">GPU</div><div class="what">Embed the question<small id="s-embed-detail">jitLLM · TornadoVM</small></div><div class="num">–</div></div>
-      <div class="stage idle" id="s-search"><div class="where cpu">CPU</div><div class="what">Search the index<small id="s-search-detail">JVector graph</small></div><div class="num">–</div></div>
-      <div class="stage idle" id="s-first"><div class="where gpu">GPU</div><div class="what">Read sources, first token<small>Qwen3.8-27B · jitLLM · Quarkus LangChain4j</small></div><div class="num">–</div></div>
-      <div class="stage idle" id="s-gen"><div class="where gpu">GPU</div><div class="what">Write the answer<small>Qwen3.8-27B, token by token</small></div><div class="num">–</div></div>
-      <div class="foot" id="gpu"></div>
-    </div>
-    <div class="card">
-      <h2>Sources</h2>
-      <div id="sources" class="sub">Top 5 chunks, by cosine similarity.</div>
+      <h2>Sources found in step 2</h2>
+      <div id="sources" class="dim">The five paragraphs closest in meaning to the question appear here, with how close they are.
+        A [n] in the answer means "from source n": hover it to highlight the source.</div>
     </div>
   </aside>
 </main>
+
+<div class="card boot">
+  <h2>How this process started</h2>
+  <table id="boot"><tr><td colspan="3" class="dim">loading…</td></tr></table>
+</div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
-const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
 const EXAMPLES = ["What are virtual threads and when should I use them?", "How do I call a C function from Java without JNI?",
-  "What changed for pattern matching in switch?", "What is a value class in Valhalla?", "How do I make startup faster with an AOT cache?"];
+  "What changed for pattern matching in switch?", "How do I make startup faster with an AOT cache?", "What is a value class in Valhalla?"];
 EXAMPLES.forEach(e => { const s = document.createElement('span'); s.textContent = e; s.onclick = () => { $('q').value = e; ask(); }; $('examples').append(s); });
 
-function set(id, num, state) { const el = $(id); el.className = 'stage ' + state; el.querySelector('.num').textContent = num; }
-function fmtMs(ms) { return ms >= 1000 ? (ms / 1000).toFixed(2) + ' s' : Math.round(ms) + ' ms'; }
+function step(n, state, val) {
+  const el = $('s' + n); el.className = 'step ' + state;
+  if (val !== undefined) el.querySelector('.val').textContent = val;
+}
+const fmtMs = ms => ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : Math.round(ms) + ' ms';
 
 function render(md, done) {
   // a small Markdown subset: fenced code, inline code, bold, bullets, paragraphs, and [n] citations
@@ -109,7 +162,7 @@ function render(md, done) {
       let t = esc(parts[i]).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
         .replace(/\[(\d)\]/g, '<span class="cite" data-n="$1">$1</span>');
       t = t.split(/\n{2,}/).map(p => /^\s*[-*] /m.test(p)
-        ? '<ul>' + p.split('\n').filter(l => l.trim()).map(l => '<li>' + l.replace(/^\s*[-*] /, '') + '</li>').join('') + '</ul>'
+        ? '<ul>' + p.split('\n').filter(l => l.trim()).map(l => '<li>' + l.replace(/^\s*[-*]\s+/, '') + '</li>').join('') + '</ul>'
         : '<p>' + p.replace(/\n/g, '<br>') + '</p>').join('');
       html += t;
     } else if (i % 3 === 2) {
@@ -122,10 +175,10 @@ function render(md, done) {
 function highlight(n) { document.querySelectorAll('.src').forEach(s => s.classList.toggle('hl', s.dataset.n === n)); }
 
 function sources(list) {
-  const max = Math.max(...list.map(s => s.score));
-  $('sources').innerHTML = list.map(s => `<div class="src" data-n="${s.n}"><a href="${s.url}" target="_blank"><span class="n">${s.n}</span>${esc(s.title)}</a>
-    <div class="bar"><i style="width:${Math.max(8, 100 * s.score / max)}%"></i></div><p>${esc(s.text.split('\n').slice(1).join(' '))}</p></div>`).join('');
   $('sources').className = '';
+  $('sources').innerHTML = list.map(s => `<div class="src" data-n="${s.n}"><a href="${s.url}" target="_blank"><span class="n">${s.n}</span>${esc(s.title)}</a>
+    <span class="sim">${(s.score * 100).toFixed(0)}% close</span>
+    <div class="bar"><i style="width:${Math.max(5, Math.min(100, (s.score - 0.5) * 200))}%"></i></div><p>${esc(s.text.split('\n').slice(1).join(' '))}</p></div>`).join('');
 }
 
 let es;
@@ -133,49 +186,63 @@ function ask() {
   const q = $('q').value.trim(); if (!q) return;
   if (es) es.close();
   $('go').disabled = true; $('foot').textContent = '';
-  ['s-embed', 's-search', 's-first', 's-gen'].forEach(id => set(id, '–', 'idle'));
-  set('s-embed', '…', 'live');
+  [1, 2, 3, 4].forEach(n => step(n, 'idle', '–'));
+  step(1, 'live', '');
   $('answer').innerHTML = '<span class="caret"></span>';
+  $('sources').className = 'dim'; $('sources').textContent = 'searching…';
   let text = '', t0 = performance.now(), tFirst = 0;
   es = new EventSource('/api/ask?q=' + encodeURIComponent(q));
   es.onmessage = m => {
     const e = JSON.parse(m.data);
     if (e.type === 'sources') {
-      set('s-embed', fmtMs(e.stats.embedMillis), '');
-      set('s-search', e.stats.searchMicros + ' µs', '');
-      $('s-search-detail').textContent = `JVector graph, ${e.stats.indexSize.toLocaleString()} chunks`;
-      set('s-first', '…', 'live');
+      step(1, 'done', fmtMs(e.stats.embedMillis));
+      $('s1-how').textContent = `${e.stats.queryTokens} tokens → 1 vector · jitLLM · TornadoVM`;
+      step(2, 'done', (e.stats.searchMicros / 1000).toFixed(1) + ' ms');
+      $('s2-how').textContent = `searched ${e.stats.indexSize.toLocaleString()} paragraphs`;
+      $('s3-text').textContent = e.stats.coldModel
+        ? 'First question: Qwen3.8-27B is loaded onto the GPU (16 GB), then reads the question and the five sources.'
+        : 'Qwen3.8-27B reads the question and the five paragraphs found in step 2.';
+      step(3, 'live', '');
       sources(e.sources);
+      $('prompt').textContent = e.text;
     } else if (e.type === 'token') {
-      if (!tFirst) { tFirst = performance.now(); set('s-first', fmtMs(tFirst - t0), ''); }
+      if (!tFirst) { tFirst = performance.now(); step(3, 'done', fmtMs(tFirst - t0)); step(4, 'live', ''); }
       text += e.text; render(text, false);
-      set('s-gen', 'writing…', 'live');
     } else if (e.type === 'error') {
-      $('answer').innerHTML = '<span class="sub">The answer failed: ' + esc(e.text) + '</span>';
-      ['s-first', 's-gen'].forEach(id => set(id, '–', 'idle'));
+      $('answer').innerHTML = '<span class="dim">The answer failed: ' + esc(e.text) + '</span>';
+      [3, 4].forEach(n => step(n, 'idle', '–'));
       es.close(); $('go').disabled = false;
     } else if (e.type === 'done') {
       render(text, true);
-      set('s-first', fmtMs(e.stats.ttftMillis), '');
-      set('s-gen', e.stats.tokensPerSecond.toFixed(1) + ' tok/s', '');
-      $('foot').textContent = `${e.stats.tokens} tokens · ${fmtMs(e.stats.totalMillis)} end to end · no cloud API`;
+      step(3, 'done', fmtMs(e.stats.ttftMillis));
+      step(4, 'done', e.stats.tokensPerSecond.toFixed(0) + ' tok/s');
+      $('s4-how').textContent = `${e.stats.tokens} tokens · tokens per second`;
+      $('foot').textContent = `${e.stats.tokens} tokens in ${fmtMs(e.stats.totalMillis)}. Every step ran in this Java process; nothing was sent to a cloud API.`;
       es.close(); $('go').disabled = false; status();
     }
   };
-  es.onerror = () => { es.close(); $('go').disabled = false; if (!text) $('answer').innerHTML = '<span class="sub">The stream failed: see the server log.</span>'; };
+  es.onerror = () => { es.close(); $('go').disabled = false; if (!text) $('answer').innerHTML = '<span class="dim">The stream failed: see the server log.</span>'; };
 }
 $('f').onsubmit = e => { e.preventDefault(); ask(); };
 
 async function status() {
   try {
     const s = await (await fetch('/api/status')).json();
-    const g = s.gpu;
+    const g = s.gpu, b = s.startup;
     $('badges').innerHTML = [`<span class="badge gpu">${esc(g.name)}</span>`, `<span class="badge">Java ${esc(s.java.split('+')[0])}</span>`,
-      '<span class="badge">Quarkus · LangChain4j</span>', '<span class="badge">jitLLM · TornadoVM · JVector</span>'].join('');
-    $('s-embed-detail').textContent = `${s.embedding.model} · jitLLM · TornadoVM`;
-    $('gpu').innerHTML = `Index: ${s.index.size.toLocaleString()} × ${s.index.dimension} vectors, graph built on the <b>${s.index.where}</b> at start-up in <b>${fmtMs(s.index.millis)}</b> (${esc(s.index.detail)}).`
-      + (g.memoryTotalMiB ? `<div class="vram"><i style="width:${100 * g.memoryUsedMiB / g.memoryTotalMiB}%"></i></div>${(g.memoryUsedMiB / 1024).toFixed(1)} of ${(g.memoryTotalMiB / 1024).toFixed(0)} GB GPU memory: both models and the app` : '');
-  } catch (e) { /* the page still works without the header */ }
+      b.leyden ? '<span class="badge leyden">Leyden AOT cache</span>' : '', '<span class="badge">Quarkus · LangChain4j · jitLLM · TornadoVM · JVector</span>'].join('');
+    const rows = [
+      ['1', `Loaded ${s.chunks.toLocaleString()} paragraphs of ${b.jeps} JEPs and their vectors (computed once, ahead of time, by <code>bin/index.sh</code>)`, fmtMs(b.corpusMillis)],
+      ['2', `Built the search index on the <b>${s.index.where}</b>: a JVector graph over ${s.index.size.toLocaleString()} vectors of ${s.index.dimension} numbers (${esc(s.index.detail)})`, fmtMs(s.index.millis)],
+      ['3', `Loaded ${esc(s.embedding.model)} on the GPU, for step 1`, fmtMs(s.embedding.loadMillis)],
+      ['4', 'Qwen3.8-27B, for steps 3 and 4, is loaded with the first question', ''],
+      ['', b.leyden
+        ? `<b>Ready after ${fmtMs(b.jvmToReadyMillis)}</b>, counted from the <code>java</code> command, with the Leyden AOT cache <code>${esc(b.aotCache)}</code>: the JVM maps classes that a training run already loaded and linked, instead of finding, reading and verifying them again`
+        : `<b>Ready after ${fmtMs(b.jvmToReadyMillis)}</b>, counted from the <code>java</code> command, without an AOT cache (<code>bin/train-aot.sh</code> makes one with JDK 25's Project Leyden)`, fmtMs(b.jvmToReadyMillis)],
+    ];
+    if (g.memoryTotalMiB) rows.push(['', `GPU memory in use: ${(g.memoryUsedMiB / 1024).toFixed(1)} of ${(g.memoryTotalMiB / 1024).toFixed(0)} GB (the models, the index build's buffers, CUDA)<div class="vram"><i style="width:${100 * g.memoryUsedMiB / g.memoryTotalMiB}%"></i></div>`, '']);
+    $('boot').innerHTML = rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td class="t">${r[2]}</td></tr>`).join('');
+  } catch (e) { /* the page still works without the start-up panel */ }
 }
 status();
 </script>
