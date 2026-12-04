@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the Quarkus app (target/quarkus-app). The dependencies that are not released yet must be in ~/.m2 first:
-# see README.md, "Dependencies that are not released yet".
+# Builds the Quarkus app (target/quarkus-app). jvector-gpu (not released yet) must be in ~/.m2 first:
+# see README.md, "JVector with GPU graph builds".
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$ASK_ROOT"
