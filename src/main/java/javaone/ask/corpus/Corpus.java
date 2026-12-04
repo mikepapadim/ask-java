@@ -114,4 +114,41 @@ public final class Corpus {
         }
         return out;
     }
+
+    /**
+     * The areas the map colours chunks by, in legend order: three that a scatter of 9,000 points can keep apart by
+     * colour, and the rest (security, tools, client, build...) as "other".
+     */
+    public static final List<String> AREAS = List.of("language", "core-libs", "hotspot", "other");
+
+    private static final Pattern COMPONENT = Pattern.compile("Component</td><td>([^<]*)");
+
+    /**
+     * Each JEP's area ("JEP 454" -> "core-libs"), from the Component row of its page in jeps/; JEPs without a page or
+     * a component are "other".
+     */
+    public static Map<String, String> areas(Path jeps) {
+        Map<String, String> out = new HashMap<>();
+        if (!Files.isDirectory(jeps)) return out;
+        try (Stream<Path> files = Files.list(jeps)) {
+            for (Path p : files.filter(f -> f.toString().endsWith(".html")).toList()) {
+                String n = p.getFileName().toString().replace(".html", "");
+                Matcher m = COMPONENT.matcher(Files.readString(p));
+                out.put("JEP " + n, m.find() ? area(m.group(1).replace("&#8201;", "").strip()) : "other");
+            }
+        } catch (IOException e) {
+            // no colours, the map still works
+        }
+        return out;
+    }
+
+    static String area(String component) {
+        String top = component.split("/")[0];
+        return switch (top) {
+            case "specification" -> component.endsWith("language") ? "language" : "hotspot";
+            case "hotspot" -> "hotspot";
+            case "core-libs" -> "core-libs";
+            default -> "other";
+        };
+    }
 }

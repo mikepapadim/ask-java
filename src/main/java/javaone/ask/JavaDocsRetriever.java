@@ -29,9 +29,13 @@ public class JavaDocsRetriever implements ContentRetriever {
     @Inject
     Knowledge knowledge;
 
-    public record Source(int n, String source, String title, String url, float score, String text) {}
+    @Inject
+    Telemetry telemetry;
 
-    public record Retrieval(List<Source> sources, long embedMillis, int queryTokens, long searchMicros) {}
+    public record Source(int n, int ordinal, String source, String title, String url, float score, String text) {}
+
+    /** {@code query} is the question's vector. */
+    public record Retrieval(List<Source> sources, long embedMillis, int queryTokens, long searchMicros, float[] query) {}
 
     @Override
     public List<Content> retrieve(Query query) {
@@ -44,9 +48,11 @@ public class JavaDocsRetriever implements ContentRetriever {
 
     public Retrieval retrieveTimed(String question) {
         var emb = knowledge.embedder();
+        telemetry.phase("embed");
         float[] q = emb.embedQuery(question);
         long embedMs = emb.lastMillis();
         int qTokens = emb.lastTokens();
+        telemetry.phase("search");
         long t0 = System.nanoTime();
         List<JVectorStore.Hit> hits = knowledge.store().search(q, CANDIDATES);
         long searchUs = (System.nanoTime() - t0) / 1_000;
@@ -55,10 +61,10 @@ public class JavaDocsRetriever implements ContentRetriever {
         for (var h : hits) {
             Corpus.Chunk c = knowledge.chunks().get(h.ordinal());
             if (perSource.merge(c.source(), 1, Integer::sum) > PER_SOURCE) continue;
-            sources.add(new Source(sources.size() + 1, c.source(), c.title(), c.url(), h.score(), c.text()));
+            sources.add(new Source(sources.size() + 1, h.ordinal(), c.source(), c.title(), c.url(), h.score(), c.text()));
             if (sources.size() == TOP_K) break;
         }
-        return new Retrieval(sources, embedMs, qTokens, searchUs);
+        return new Retrieval(sources, embedMs, qTokens, searchUs, q);
     }
 
     /** The sources as the prompt shows them: numbered, with their titles. */

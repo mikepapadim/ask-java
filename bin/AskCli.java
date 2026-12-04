@@ -122,6 +122,11 @@ public class AskCli {
                     System.out.printf("%n%n");
                     step(4, "Write the answer", "GPU", "Qwen3.8-27B: " + num(st.get("tokens")) + " tokens, [n] = source n",
                             String.format("%.0f tok/s", ((Number) st.get("tokensPerSecond")).doubleValue()));
+                    if (st.get("gpu") instanceof Map<?, ?> g && g.get("peakUtil") != null) {
+                        System.out.printf("%n   %sGPU%s peak %s%% busy · %.0f W · %.1f of %.0f GB memory%n", GREEN, R, num(g.get("peakUtil")),
+                                ((Number) g.get("peakPowerW")).doubleValue(), ((Number) g.get("memUsedMiB")).doubleValue() / 1024,
+                                ((Number) g.get("memTotalMiB")).doubleValue() / 1024);
+                    }
                     System.out.printf("%n%s   %s end to end · every step ran in the Java process on this machine%s%n%n", DIM,
                             secs(((Number) st.get("totalMillis")).longValue() * 1_000_000), R);
                 }

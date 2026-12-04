@@ -21,7 +21,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
+import java.util.PriorityQueue;
 
 /**
  * The vector index: a JVector graph over the chunk embeddings, built on the GPU by jvector-gpu (cuVS NN-Descent
@@ -82,6 +84,78 @@ public final class JVectorStore {
         List<Hit> hits = new ArrayList<>();
         for (var ns : r.getNodes()) hits.add(new Hit(ns.node, ns.score));
         return hits;
+    }
+
+    /**
+     * The path a best-first search takes through the graph to {@code query}, for the page's map: greedy descent
+     * through the upper layers, then the beam on layer 0, as edges (from, to, level) in the order the nodes are
+     * expanded. It follows the same graph and similarity as {@link #search}, but is a separate walk for display;
+     * the search the app times is JVector's own {@link GraphSearcher}.
+     */
+    public record Trace(List<int[]> hops, int visited) {}
+
+    public Trace trace(float[] query, int beam, int maxHops) {
+        VectorFloat<?> q = VTS.createFloatVector(query);
+        List<int[]> hops = new ArrayList<>();
+        BitSet seen = new BitSet(vectors.size());
+        int visited = 0;
+        try (var view = graph.getView()) {
+            var entry = view.entryNode();
+            int cur = entry.node;
+            float curScore = SIM.compare(q, vectors.getVector(cur));
+            seen.set(cur);
+            visited++;
+            for (int level = entry.level; level > 0; level--) {
+                boolean moved = true;
+                while (moved) {
+                    moved = false;
+                    int from = cur;
+                    for (var it = view.getNeighborsIterator(level, from); it.hasNext(); ) {
+                        int nb = it.nextInt();
+                        visited++;
+                        float sc = SIM.compare(q, vectors.getVector(nb));
+                        if (sc > curScore) {
+                            cur = nb;
+                            curScore = sc;
+                            moved = true;
+                        }
+                    }
+                    if (moved) hops.add(new int[] {from, cur, level});
+                }
+            }
+            // layer 0: candidates best-first, results keep the best `beam`
+            int[] parent = new int[vectors.size()];
+            java.util.Arrays.fill(parent, -1);
+            PriorityQueue<float[]> cand = new PriorityQueue<>((a, b) -> Float.compare(b[0], a[0]));
+            PriorityQueue<float[]> best = new PriorityQueue<>((a, b) -> Float.compare(a[0], b[0]));
+            cand.add(new float[] {curScore, cur});
+            best.add(new float[] {curScore, cur});
+            boolean[] expanded = new boolean[vectors.size()];
+            while (!cand.isEmpty()) {
+                float[] c = cand.poll();
+                if (best.size() >= beam && c[0] < best.peek()[0]) break;
+                int node = (int) c[1];
+                if (expanded[node]) continue;
+                expanded[node] = true;
+                if (parent[node] >= 0 && hops.size() < maxHops) hops.add(new int[] {parent[node], node, 0});
+                for (var it = view.getNeighborsIterator(0, node); it.hasNext(); ) {
+                    int nb = it.nextInt();
+                    if (seen.get(nb)) continue;
+                    seen.set(nb);
+                    visited++;
+                    float sc = SIM.compare(q, vectors.getVector(nb));
+                    if (best.size() < beam || sc > best.peek()[0]) {
+                        parent[nb] = node;
+                        cand.add(new float[] {sc, nb});
+                        best.add(new float[] {sc, nb});
+                        if (best.size() > beam) best.poll();
+                    }
+                }
+            }
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return new Trace(hops, visited);
     }
 
     public int size() {

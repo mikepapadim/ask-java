@@ -13,6 +13,7 @@ import java.util.Map;
 import javaone.ask.corpus.Corpus;
 import javaone.ask.embed.JitLLMEmbeddingModel;
 import javaone.ask.store.JVectorStore;
+import javaone.ask.store.Projection;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
@@ -25,6 +26,9 @@ public class Knowledge {
     @ConfigProperty(name = "ask.data", defaultValue = "data")
     Path data;
 
+    @ConfigProperty(name = "ask.jeps", defaultValue = "corpus/jeps")
+    Path jepPages;
+
     @ConfigProperty(name = "ask.embedding-model")
     Path embeddingModel;
 
@@ -36,6 +40,9 @@ public class Knowledge {
 
     List<Corpus.Chunk> chunks;
     JVectorStore store;
+    Projection map;
+    /** Per chunk: its index in {@link Corpus#AREAS}. */
+    byte[] areas;
     JitLLMEmbeddingModel embedder;
     long vectorsLoadMillis;
     int jeps;
@@ -57,10 +64,18 @@ public class Knowledge {
         store = JVectorStore.build(vectors, gpuIndex);
         step(2, "index", "JVector graph over %,d x %d vectors, built on the %s: %s", store.report.millis(),
                 store.report.size(), store.report.dimension(), store.report.where(), store.report.detail());
+        map = Projection.build(vectors, gpuIndex);
+        var areaOf = Corpus.areas(jepPages);
+        areas = new byte[chunks.size()];
+        for (int i = 0; i < areas.length; i++) {
+            areas[i] = (byte) Corpus.AREAS.indexOf(areaOf.getOrDefault(chunks.get(i).source(), "other"));
+        }
+        step(3, "map", "the page's map of the corpus: 2 principal components by power iteration, %d TornadoVM kernel launches on the %s",
+                map.report.millis(), map.report.iterations() * 4, map.report.where());
         embedder = new JitLLMEmbeddingModel(embeddingModel, 1024);
-        step(3, "embeddings", "%s on the GPU (jitLLM + TornadoVM): turns each question into a vector",
+        step(4, "embeddings", "%s on the GPU (jitLLM + TornadoVM): turns each question into a vector",
                 embedder.loadMillis, embedder.name());
-        System.out.printf("  4  answers     Qwen3.8-27B on the GPU (Quarkus LangChain4j jitLLM): loads with the first question%n");
+        System.out.printf("  5  answers     Qwen3.8-27B on the GPU (Quarkus LangChain4j jitLLM): loads with the first question%n");
         aotCache = ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
                 .filter(a -> a.startsWith("-XX:AOTCache=")).map(a -> a.substring("-XX:AOTCache=".length())).findFirst().orElse(null);
         jvmToReadyMillis = ProcessHandle.current().info().startInstant()
@@ -86,6 +101,14 @@ public class Knowledge {
 
     public JVectorStore store() {
         return store;
+    }
+
+    public Projection map() {
+        return map;
+    }
+
+    public byte[] areas() {
+        return areas;
     }
 
     public JitLLMEmbeddingModel embedder() {
