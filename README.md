@@ -1,243 +1,264 @@
 # Ask Java
 
-An all-Java RAG app on one GPU. Ask a question about Java; the answer streams back with the JEPs it comes from.
+**An all-Java RAG app on one GPU.** Ask a question about Java; the answer streams back with the JEPs it comes from.
+Both language models, the vector index and the web app run in **one Java process on one GPU**. There's no Python and
+no cloud API. The page shows each step as it runs: where the question lands among 9,442 JEP paragraphs, the path
+the graph search takes to its neighbours, and the GPU working (busy %, power, memory, tokens per second).
 
-| Step | Runs on | What |
+![Ask Java: the four steps, the map of the corpus with the search path, live GPU telemetry, the answer and its sources](docs/ask-java.png)
+
+| Step | Runs on | What | Warm, RTX 4090 |
+|---|---|---|---|
+| 1 · Embed the question | GPU | Qwen3-Embedding-0.6B (Q8_0) in [jitLLM](https://github.com/beehive-lab/jitllm), on [TornadoVM](https://github.com/beehive-lab/TornadoVM) | 6–12 ms |
+| 2 · Search | CPU | a [JVector](https://github.com/datastax/jvector) graph over every paragraph, **built on the GPU at start-up** (cuVS NN-Descent + TornadoVM pruning kernels) | 0.2–0.4 ms (1–3 ms for the first few) |
+| 3 · Read the sources | GPU | Qwen3.8-27B (Q4_0) in jitLLM, through the [Quarkus LangChain4j](https://github.com/quarkiverse/quarkus-langchain4j) jitLLM provider | 2.2 s to the first token |
+| 4 · Write the answer | GPU | the same model, streaming with `[n]` citations | 47 tokens/s |
+
+## Stack
+
+| | Version | |
 |---|---|---|
-| Embed the question | GPU | Qwen3-Embedding-0.6B (Q8_0) in [jitLLM](https://github.com/beehive-lab/jitllm), on [TornadoVM](https://github.com/beehive-lab/TornadoVM) |
-| Search | CPU | a [JVector](https://github.com/datastax/jvector) graph over every chunk, **built on the GPU at start-up** by jvector-gpu (cuVS NN-Descent candidates + TornadoVM pruning kernels) |
-| Answer | GPU | Qwen3.8-27B (Q4_0) in jitLLM, through the [Quarkus LangChain4j](https://github.com/quarkiverse/quarkus-langchain4j) jitLLM provider |
-| App | CPU | Quarkus REST + server-sent events, a LangChain4j AI service, one HTML page |
+| JDK | 25.0.2 | Vector API, FFM, Project Leyden AOT cache |
+| [TornadoVM](https://github.com/beehive-lab/TornadoVM) | **8.2.0** (CUDA SDK for JDK 22+) | GPU kernels in Java; cuVS provider |
+| [jitLLM](https://github.com/beehive-lab/jitllm) | **3.1.0** | GGUF inference in Java on TornadoVM; `EmbeddingSession` |
+| [Quarkus](https://quarkus.io) | **4.0.1** | REST + server-sent events |
+| [Quarkus LangChain4j jitLLM](https://github.com/quarkiverse/quarkus-langchain4j) | **2.0.0** | the `@RegisterAiService` chat model |
+| [JVector](https://github.com/datastax/jvector) | **4.1.0-rc.1** + jvector-gpu ([datastax/jvector#783](https://github.com/datastax/jvector/pull/783)) | the graph index, built on the GPU |
+| NVIDIA cuVS | cu12 wheels, used as libraries | NN-Descent candidate lists, called from Java via TornadoVM |
 
-The knowledge base is every OpenJDK JEP page (about 500), cut into ~900-character chunks with their titles and links.
-No Python and no cloud API. The application code is Java, and so are both models' inference and the index.
-cuVS, which builds the index's candidate lists, is NVIDIA's C++ library, called from Java through TornadoVM.
+Everything is on Maven Central except jvector-gpu, which is still an open pull request (see [JVector with GPU graph builds](#jvector-with-gpu-graph-builds)).
 
-## Measured (RTX 4090, JDK 25, TornadoVM 8.1.1-dev)
+## How it fits together
 
-| | |
-|---|---|
-| Index the corpus (`bin/index.sh`) | 9,442 chunks, 8.2M characters, embedded on the GPU in 80 s (about 23,000 tokens/s) |
-| Start-up | 1.9 s, including the JVector graph built on the GPU (9,442 x 1024) in 1.1 s |
-| Embed a question | 7–15 ms warm (about 1 s for the first one) |
-| Search | 0.7–3 ms |
-| First answer token | about 2.2 s (the 27B model reads the question and five sources first) |
-| Answer | about 47 tokens/s |
-
-## Layout
-
-```
-src/main/java/javaone/ask/
-  corpus/Corpus.java              JEP HTML -> chunks (title, URL, text), chunks.tsv
-  embed/JitLLMEmbeddingModel.java a LangChain4j EmbeddingModel over jitLLM's EmbeddingSession
-  store/JVectorStore.java         the JVector graph: GPU build (TornadoGraphBuildAccelerator), CPU search
-  Indexer.java                    corpus -> vectors.f32 (run once)
-  Knowledge.java                  start-up: load chunks + vectors, build the graph, load the embedding model
-  JavaDocsRetriever.java          a LangChain4j ContentRetriever, with per-step timings
-  JavaExpert.java                 the @RegisterAiService that answers (streams a Multi<String>)
-  AskResource.java                GET /api/ask?q=... (SSE: sources, tokens, numbers), GET /api/status
-src/main/resources/META-INF/resources/index.html   the page
-bin/  env.sh build.sh index.sh run.sh train-aot.sh startup-race.sh cuvs-env.sh, ask + AskCli.java (terminal client)
-tools/fetch-jeps.sh               the JEP pages, one at a time, politely
+```mermaid
+flowchart LR
+  B["Browser<br/>(or bin/ask in a terminal)"] -- "GET /api/ask (SSE)<br/>/api/map · /api/telemetry" --> R
+  subgraph JVM["One Java process (JDK 25, Quarkus 4)"]
+    R["AskResource"] --> Ret["JavaDocsRetriever<br/>(LangChain4j ContentRetriever)"]
+    Ret --> E["JitLLMEmbeddingModel<br/>Qwen3-Embedding-0.6B"]
+    Ret --> S["JVectorStore<br/>graph search"]
+    R --> AI["JavaExpert<br/>@RegisterAiService"]
+    AI --> C["Qwen3.8-27B<br/>jitLLM provider"]
+    K["Knowledge (start-up)"] --> G["JVector graph build<br/>jvector-gpu: cuVS + TornadoVM"]
+    K --> P["Projection<br/>PCA kernels"]
+    T["Telemetry<br/>nvidia-smi sampler"] --> R
+  end
+  E & C & G & P --> GPU[("One NVIDIA GPU<br/>TornadoVM 8.2 CUDA")]
 ```
 
-## Requirements
+## Quick start
 
-- An NVIDIA GPU with 24 GB (RTX 4090) or more. The 27B model takes about 16 GB, the embedding model about 0.7 GB.
-- JDK 25 (`sdk install java 25.0.2-open`).
-- A TornadoVM 8.1+ CUDA SDK for JDK 22+, with `TORNADOVM_HOME` pointing at it. It must include the cuVS provider
-  (`tornado-cuvs-*.jar` in `share/java/tornado`).
-- The models:
+On a machine with an NVIDIA GPU of 24 GB or more, JDK 25 and the TornadoVM 8.2.0 SDK (`sdk install java 25.0.2-open`, `sdk install tornadovm 8.2.0-jdk22plus-cuda`):
+
+```bash
+# once: jvector-gpu into ~/.m2 (the one dependency that is not released yet)
+git clone -b gpu-graph-build https://github.com/foosekis4j/jvector.git && cd jvector
+git rebase 4.1.0-rc.1        # the app builds against 4.1.0-rc.1
+CXX=g++-13 mvn -Pgpu -Drevision=4.1.0-SNAPSHOT -Dmaven.install.skip=false -DskipTests -pl jvector-multirelease,jvector-gpu -am install
+cd ../ask-java
+
+bin/build.sh        # the Quarkus app -> target/quarkus-app
+bin/index.sh        # once: fetches the JEPs, embeds every paragraph on the GPU -> data/ (about 80 s)
+bin/run.sh          # http://localhost:8080, ready in about 2 s
+```
+
+Then open http://localhost:8080, or `bin/ask "What are virtual threads?"` from a second terminal.
+
+### Requirements
+
+- **GPU:** an NVIDIA GPU with 24 GB (RTX 4090) or more. The 27B model takes about 16 GB and the embedding model about 0.7 GB.
+- **TornadoVM:** the 8.2.0 CUDA SDK for JDK 22+, which ships the cuVS provider (`share/java/tornado/tornado-cuvs-8.2.0.jar`).
+  `bin/env.sh` uses `~/.sdkman/candidates/tornadovm/8.2.0-jdk22plus-cuda`. Set `ASK_TORNADOVM_HOME` to use another; it
+  wins over `TORNADOVM_HOME`, which shell profiles often point at an older SDK. The scripts refuse an SDK older than 8.2.
+- **Models:**
   - `~/Qwen3.8-27B-Q4_0.gguf`, or set `ASK_CHAT_MODEL`;
   - `~/models/Qwen3-Embedding-0.6B-Q8_0.gguf` from
-    [Qwen/Qwen3-Embedding-0.6B-GGUF](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF), or set
-    `ASK_EMBEDDING_MODEL`.
-- cuVS: `bin/cuvs-env.sh` downloads NVIDIA's `libcuvs-cu12` wheels once into `~/.jvector-gpu/cuvs` (pip only, used
-  as archives). Without cuVS the graph is built on the CPU and the app still works.
+    [Qwen/Qwen3-Embedding-0.6B-GGUF](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF), or set `ASK_EMBEDDING_MODEL`.
+- **cuVS:** `bin/cuvs-env.sh` downloads NVIDIA's `libcuvs-cu12` wheels once into `~/.jvector-gpu/cuvs`. pip is used
+  only as an archive fetcher. Without cuVS the graph is built on the CPU and everything else works.
 
-## Dependencies that are not released yet
+### JVector with GPU graph builds
 
-Install these into `~/.m2` once. Each one names the PR it comes from.
+jvector-gpu is [datastax/jvector#783](https://github.com/datastax/jvector/pull/783), from the `gpu-graph-build` branch.
+The app uses it rebased onto JVector `4.1.0-rc.1` and installed as `4.1.0-SNAPSHOT`, with TornadoVM 8.2.0.
+JVector's root pom skips `install` by default (`maven.install.skip`), hence `-Dmaven.install.skip=false`. Its native
+module needs g++ 12 or newer (`CXX=g++-13`).
 
-```bash
-# 1. jitLLM with EmbeddingSession  (beehive-lab/jitllm#274)
-git clone -b feat/embedding-session https://github.com/beehive-lab/jitllm.git
-(cd jitllm && mvn -DskipTests install)               # io.github.beehive-lab:jitllm:3.0.0-jdk22plus
+## The page
 
-# 2. The Quarkus LangChain4j jitLLM provider for jitLLM 3.0.0  (quarkiverse/quarkus-langchain4j#3194)
-git clone -b jitllm/update-3.0.0 https://github.com/orionpapadakis/quarkus-langchain4j.git
-(cd quarkus-langchain4j && mvn -DskipTests -Denforcer.skip -Djitllm.version=3.0.0-jdk22plus \
-    -pl model-providers/jitllm/deployment -am install)   # quarkus-langchain4j-jitllm:999-SNAPSHOT
+- **Four steps** light up as they run. Each shows what it does, where it runs (GPU or CPU) and how long it took.
+- **Where the question lands:**
+  - **The dots:** a map of all 9,442 paragraphs, coloured by JEP area (language, core libraries, HotSpot, other).
+  - **The question** drops in as a diamond.
+  - **The search path:** the graph search's hops animate, dashed on the upper layers and solid on layer 0. Then the
+    five sources light up, numbered as in the answer, and the map zooms in on them.
+  - **Controls:** scroll to zoom, drag to move, double-click to reset, hover for a JEP's title, click to open it.
+- **The GPU, live:**
+  - **Sparklines** for busy %, power, memory and answer speed, from `nvidia-smi` every 0.5 s, over the last two minutes.
+  - **Shaded bands** mark steps 1–2, step 3 and step 4, so you can see the GPU go from idle to 99% and ~380 W when the
+    27B model writes. Hover a sparkline for any earlier moment.
+  - **A history table** of the last questions.
+- **The answer** streams with `[n]` citations. Hover one to highlight its source card and its dot on the map.
+- **What Qwen3.8-27B was given:** the whole prompt, under the answer.
+- **How this process started:** every start-up step with its time, whether Leyden was used, and GPU memory.
 
-# 3. JVector with the GraphBuildAccelerator SPI, and jvector-gpu  (datastax/jvector#783)
-git clone -b gpu-graph-build https://github.com/foosekis4j/jvector.git
-(cd jvector && mvn -DskipTests -pl jvector-base,jvector-gpu -am install)   # io.github.jbellis:jvector*:4.0.2-SNAPSHOT
-```
+### About the map
 
-## Build and index (once)
+The embeddings have 1024 dimensions. The map is their **shadow on a plane**: the two principal components of the corpus
+(PCA). These are computed at every start-up by power iteration on the GPU: `y = X·v` and `z = Xᵀ·y` as two TornadoVM
+`KernelContext` kernels, 40 iterations per component, 160 launches, about 0.1 s. The GPU result matches the CPU's
+(|cos| = 1.000000 on both axes). Points close on the map are often close in meaning, not always, so the search path
+can jump across the plane.
 
-```bash
-export TORNADOVM_HOME=/path/to/tornadovm-8.1.x-jdk22plus-cuda
-bin/build.sh        # Quarkus app -> target/quarkus-app (again after any code change)
-bin/index.sh        # fetches the JEPs if needed, embeds every chunk on the GPU -> data/ (about 80 s)
-```
+The path is a **replay for display**. After the timed search, `JVectorStore.trace` walks the same graph with the same
+similarity: greedy down the upper layers, then best-first on layer 0. It records the hops. The search the app times
+and uses is JVector's own `GraphSearcher`, and the trace adds nothing to its numbers.
 
-`bin/index.sh` prints chunks and tokens per second as it goes. Run it again only when the corpus changes.
-
-## How to run
-
-On the GPU machine:
-
-```bash
-cd ask-java
-export TORNADOVM_HOME=/path/to/tornadovm-8.1.x-jdk22plus-cuda
-bin/run.sh
-```
-
-It is ready in about 2 seconds, when it prints `Listening on: http://0.0.0.0:8080`. Ctrl-C stops it. On start-up it
-prints what it did, step by step, and whether it used the Leyden AOT cache:
-
-```
-Ask Java: starting
-  1  corpus      9,442 chunks of 506 JEPs, with their vectors, from .../data                 106 ms
-  2  index       JVector graph over 9,442 x 1024 vectors, built on the GPU: cuVS NN-Descent candidates + TornadoVM pruning kernels   1,251 ms
-  3  embeddings  Qwen3-Embedding-0.6B-Q8_0 on the GPU (jitLLM + TornadoVM): turns each question into a vector   336 ms
-  4  answers     Qwen3.8-27B on the GPU (Quarkus LangChain4j jitLLM): loads with the first question
-
-  Java 25, Leyden AOT cache ask.aot: ready 2,723 ms after `java` started
-```
-
-Then it prints one line per question: where each step ran, how long it took, the JEPs it used, and the answer's speed.
-At start-up it builds the JVector graph on the GPU and loads Qwen3-Embedding. Qwen3.8-27B loads on the first question, because the
-Quarkus provider loads lazily, so the first answer takes a few seconds longer. After that, answers start in about
-2 seconds.
-
-Only one copy can run at a time, because the models take the GPU's memory. If port 8080 is busy, another copy is
-still running.
-
-### Ask from the terminal (SSH only, no browser)
-
-In a second terminal on the GPU machine:
+### Ask from a terminal (SSH, no browser)
 
 ```bash
 bin/ask "How do I call a C function from Java without JNI?"     # one question
-bin/ask                                                         # ask in a loop; an empty line quits
+bin/ask                                                         # a loop; an empty line quits
 bin/ask --prompt "What are virtual threads?"                    # also print what Qwen3.8-27B was given
 ```
 
-It shows the same four steps as the page, the sources with how close each one is, and the answer as it streams:
-
 ```
  1 Understand the question    GPU Qwen3-Embedding: 35 tokens → 1 vector                   12 ms
- 2 Find the right JEPs        CPU JVector: the closest of 9,442 paragraphs                1.2 ms
-
-   Sources (how close each is to the question in meaning)
+ 2 Find the right JEPs        CPU JVector: the closest of 9,442 paragraphs                0.3 ms
    [1] JEP 419: Foreign Function & Memory API (Second Incubator)   87% close  https://openjdk.org/jeps/419
    ...
  3 Read the sources           GPU Qwen3.8-27B reads the question and the 5 sources        2.2 s
-
    Answer
    To call a C function from Java without JNI, use the Foreign Function & Memory API ... [4]
-
- 4 Write the answer           GPU Qwen3.8-27B: 234 tokens, [n] = source n                47 tok/s
+ 4 Write the answer           GPU Qwen3.8-27B: 220 tokens, [n] = source n                47 tok/s
+   GPU peak 98% busy · 362 W · 18.5 of 24 GB memory
 ```
 
-`bin/ask` is a single-file Java program (`bin/AskCli.java`) run by the `java` launcher. It talks to the app at
-`$ASK_URL`, default http://localhost:8080.
+`bin/ask` is a single-file Java program (`bin/AskCli.java`) run by the `java` launcher. It talks to `$ASK_URL`
+(default http://localhost:8080).
 
-### Open the page
+### Open it from another machine
 
-The app listens on every interface, port 8080.
+The app listens on every interface, port 8080. From a laptop, tunnel through SSH and open http://localhost:8080:
 
-- **On the GPU machine, or a machine on its network:** http://localhost:8080, or `http://<gpu-machine-ip>:8080`
-  from another machine on that network.
-- **From anywhere else**, tunnel through the address you SSH into the GPU machine with, keep that session open,
-  and open http://localhost:8080:
+```bash
+ssh -L 8080:localhost:8080 <user>@<gpu-machine>
+```
 
-  ```bash
-  ssh -L 8080:localhost:8080 <user>@<gpu-machine-address>        # add -p <port> if SSH is not on 22
-  ```
+### The API
 
-  If the laptop's port 8080 is taken, use `-L 9090:localhost:8080` and open http://localhost:9090.
-- **The raw API**, for scripts: `/api/ask` returns server-sent events: first the sources, then the answer, then
-  the timings.
+| | |
+|---|---|
+| `GET /api/ask?q=…` | server-sent events: `sources` (with timings and the map's `query`/`hops`), then `token`s, then `done` (time to first token, tok/s, GPU peaks) |
+| `GET /api/map` | every paragraph's map position (float32 x,y, base64), area and JEP; how the projection was made |
+| `GET /api/telemetry` | server-sent GPU samples every 0.5 s: the last two minutes first, then live |
+| `GET /api/status` | the GPU, the index, the models and start-up |
 
-  ```bash
-  curl -sN "localhost:8080/api/ask?q=What%20are%20virtual%20threads%3F"
-  curl -s localhost:8080/api/status        # GPU, index, models, start-up
-  ```
+## Measured
 
-The page explains itself:
-- four numbered steps that light up as they run, each with what it does, where it runs and how long it took;
-- the sources, with how close each one is;
-- the exact prompt the 27B model was given, under the answer;
-- how the process started, including whether Leyden was used.
+RTX 4090, JDK 25.0.2, TornadoVM 8.2.0, jitLLM 3.1.0, 2026-12-04.
+
+| | |
+|---|---|
+| Index the corpus (`bin/index.sh`, once) | 9,442 paragraphs, 8.2M characters, embedded on the GPU in 80 s (about 23,000 tokens/s) |
+| Start-up, with the Leyden AOT cache | **2.0 s** from `java` to ready |
+| … JVector graph, 9,442 × 1024, built on the GPU | 1.1 s |
+| … the map: PCA on the GPU | 0.1 s |
+| … Qwen3-Embedding onto the GPU | 0.3 s |
+| Embed a question | 6–12 ms warm (about 1 s for the first one) |
+| Search | 0.2–0.4 ms warm (1–3 ms for the first few, while the JIT compiles it) |
+| First answer token | about 2.2 s: the 27B model reads the question and five sources |
+| Answer | 47 tokens/s, GPU 98–99% busy, 370–400 W |
+
+The stored vectors were made by jitLLM 3.0. jitLLM 3.1.0 reproduces them exactly (cosine 1.00000 on a sample of 20),
+so upgrading needs no reindex.
 
 ### Faster start-up with Leyden (JDK 25)
 
 ```bash
 bin/train-aot.sh        # one training run: start-up, the GPU index build, both models, one question -> build/ask.aot
 bin/run.sh              # uses build/ask.aot from now on; ASK_AOT=0 bin/run.sh starts without it
-bin/startup-race.sh     # starts the app without and with the cache, and prints how long each took to be ready
+bin/startup-race.sh     # starts the app without and with the cache: time to ready, and the first question's first token
 ```
-
-The AOT cache (Project Leyden, `-XX:AOTCacheOutput` / `-XX:AOTCache`) holds the classes the training run loaded,
-already parsed, verified and linked, so the JVM maps them instead of finding and loading them again. `bin/run.sh`
-uses the cache only while it is newer than the build; after `bin/build.sh`, run `bin/train-aot.sh` again. The
-scripts start Java from an empty directory (`build/run`), because the TornadoVM argfile puts `.` on the module path
-and an AOT cache needs it empty. Train with the GPU free: the training run loads the 27B model.
 
 Measured with `bin/startup-race.sh` on the RTX 4090, three runs each, medians:
 
 | | ready (from `java`) | first question, first token |
 |---|---|---|
-| plain JVM | 2.95 s | 4.20 s |
-| Leyden AOT cache | 2.74 s (−7%) | 4.14 s (−1.5%) |
+| plain JVM | 2.24 s | 4.21 s |
+| Leyden AOT cache | 2.00 s (−11%) | 4.04 s (−4%) |
 
 The gain is small because most of both is GPU work that a class cache cannot skip: CUDA set-up, cuVS and the graph
-build at start-up, and loading 16 GB of weights onto the GPU for the first question. The JVM's own share, loading
-and linking the classes of Quarkus, LangChain4j, jitLLM and TornadoVM, is what the cache removes.
+build at start-up, and loading 16 GB of weights for the first question. The JVM's own share, loading and linking the
+classes of Quarkus, LangChain4j, jitLLM and TornadoVM, is what the cache removes. `bin/run.sh` uses the cache only
+while it is newer than the build, so run `bin/train-aot.sh` again after `bin/build.sh`. The scripts start Java from an
+empty directory (`build/run`), because the TornadoVM argfile puts `.` on the module path and an AOT cache needs it
+empty.
 
-### Environment
+## Layout
 
-`bin/env.sh` sets these for every script. Override any of them before running:
+```
+src/main/java/javaone/ask/
+  corpus/Corpus.java              JEP HTML -> chunks (title, URL, text), chunks.tsv; each JEP's area for the map
+  embed/JitLLMEmbeddingModel.java a LangChain4j EmbeddingModel over jitLLM's EmbeddingSession
+  store/JVectorStore.java         the JVector graph: GPU build (TornadoGraphBuildAccelerator), CPU search, trace
+  store/Projection.java           the map: PCA by power iteration, two TornadoVM KernelContext kernels
+  Indexer.java                    corpus -> vectors.f32 (run once)
+  Knowledge.java                  start-up: chunks + vectors, graph, map, embedding model
+  JavaDocsRetriever.java          a LangChain4j ContentRetriever, with per-step timings
+  JavaExpert.java                 the @RegisterAiService that answers (streams a Multi<String>)
+  Telemetry.java                  nvidia-smi sampler: ring buffer + SSE broadcast, the question's phase, live tok/s
+  AskResource.java                /api/ask, /api/map, /api/telemetry, /api/status
+src/main/resources/META-INF/resources/
+  index.html                      the page
+  viz.js                          the map and the GPU panel (canvas, no libraries)
+bin/   env.sh build.sh index.sh run.sh ask AskCli.java train-aot.sh startup-race.sh cuvs-env.sh
+tools/ fetch-jeps.sh (the JEP pages, politely) · shot.mjs (headless-Chrome screenshot + console-error check)
+```
+
+`node tools/shot.mjs "<question>" docs/ask-java.png` asks the running app a question in headless Chrome, writes the
+screenshot and fails on any console error or horizontal scroll (`SHOT_WIDTH=390` for a phone).
+
+## Configuration
+
+`bin/env.sh` sets these for every script:
 
 | Variable | Default |
 |---|---|
-| `TORNADOVM_HOME` | required: the TornadoVM CUDA SDK for JDK 22+ |
+| `ASK_TORNADOVM_HOME` | `$TORNADOVM_HOME`, else `~/.sdkman/candidates/tornadovm/8.2.0-jdk22plus-cuda` (8.2+ required) |
 | `ASK_JAVA_HOME` | `~/.sdkman/candidates/java/25.0.2-open` |
 | `ASK_CHAT_MODEL` | `~/Qwen3.8-27B-Q4_0.gguf` |
 | `ASK_EMBEDDING_MODEL` | `~/models/Qwen3-Embedding-0.6B-Q8_0.gguf` |
-| `ASK_DEVICE_MEMORY` | `21GB`, TornadoVM's device budget for both models |
-
-## What the page shows
-
-- **The answer** as it streams, with `[n]` citations. Hovering over one highlights its source.
-- **Sources:** the top five chunks, with their similarity and a link to the JEP.
-- **Where it ran:** each step, GPU or CPU, and how long it took:
-  - the question's embedding (ms);
-  - the JVector search (µs);
-  - the time to the first token;
-  - tokens per second.
-- **The header:** the GPU, its memory in use, and how long the graph took to build at start-up.
-
-## Configuration
+| `ASK_DEVICE_MEMORY` | `21GB`: TornadoVM's device budget for both models, fixed when the first model initialises it |
+| `ASK_AOT` | `1`; `0` starts without the Leyden cache |
 
 `src/main/resources/application.properties`:
 
 | Property | Default | |
 |---|---|---|
-| `quarkus.langchain4j.jitllm.chat-model.model-name` / `quantization` | `local/Qwen3.8-27B` / `Q4_0` | the chat model, found under `models/` (set up by `bin/run.sh`) |
+| `quarkus.langchain4j.jitllm.chat-model.model-name` / `quantization` | `local/Qwen3.8-27B` / `Q4_0` | the chat model, found under `models/` (linked by `bin/build.sh`: the provider resolves it at build time) |
 | `quarkus.langchain4j.jitllm.chat-model.device-memory` | `21GB` | TornadoVM's device budget, shared by both models |
 | `quarkus.langchain4j.jitllm.chat-model.max-tokens` | `6144` | context: prompt (5 sources) + answer |
 | `ask.embedding-model` | `$ASK_EMBEDDING_MODEL` | the embedding GGUF |
-| `ask.gpu-index` | `true` | build the JVector graph on the GPU (`false`: JVector's CPU build) |
+| `ask.jeps` | `corpus/jeps` | the JEP pages, read for each JEP's area on the map |
+| `ask.gpu-index` | `true` | build the graph and the map on the GPU (`false`: the CPU) |
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| `TornadoVM SDK at … is '7.2.0'` | `TORNADOVM_HOME` points at an old SDK: set `ASK_TORNADOVM_HOME` |
+| `UnsupportedClassVersionError … TornadoNativeArray` | a JDK 21 TornadoVM SDK under JDK 25: use the `jdk22plus` SDK |
+| `jvector-gpu declined (see log): JVector CPU build` | cuVS not found (`bin/cuvs-env.sh`), or not enough GPU/host memory |
+| Port 8080 busy | another copy is running; only one fits, because the models take the GPU's memory |
+| The first answer is slow | Qwen3.8-27B loads with the first question (the provider is lazy): about 4 s to the first token, then 2.2 s |
+| No GPU panel | `nvidia-smi` is not on `PATH`; everything else works |
 
 ## Notes
 
 - **Embeddings:**
-  - the vector is Qwen3-Embedding's last-token hidden state, L2-normalised;
-  - queries get the model's instruction prefix (`Instruct: ... Query:`); documents don't;
+  - the vector is Qwen3-Embedding's last-token hidden state, L2-normalised (jitLLM `EmbeddingSession`);
+  - queries get the model's instruction prefix (`Instruct: … Query:`); documents don't;
   - the graph uses dot product, which equals cosine on unit vectors.
 - **Answers:** the AI service is told to answer only from the numbered sources and to cite them. With nothing
   relevant retrieved, it says so.
