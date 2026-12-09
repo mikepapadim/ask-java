@@ -8,6 +8,8 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import javaone.ask.corpus.Corpus;
@@ -43,6 +45,12 @@ public class Knowledge {
     Projection map;
     /** Per chunk: its index in {@link Corpus#AREAS}. */
     byte[] areas;
+    /** Each JEP's release, status and feature, from its page. */
+    Map<String, Corpus.Jep> jepInfo;
+    /** Superseded JEP -> the newest delivered JEP of the same feature ("JEP 424" -> "JEP 454"). */
+    Map<String, String> newest;
+    /** Each JEP's chunks (ordinals), in order. */
+    Map<String, List<Integer>> chunksOf;
     JitLLMEmbeddingModel embedder;
     long vectorsLoadMillis;
     int jeps;
@@ -65,10 +73,15 @@ public class Knowledge {
         step(2, "index", "JVector graph over %,d x %d vectors, built on the %s: %s", store.report.millis(),
                 store.report.size(), store.report.dimension(), store.report.where(), store.report.detail());
         map = Projection.build(vectors, gpuIndex);
-        var areaOf = Corpus.areas(jepPages);
+        jepInfo = Corpus.jeps(jepPages);
+        newest = Corpus.newest(jepInfo);
+        chunksOf = new HashMap<>();
         areas = new byte[chunks.size()];
         for (int i = 0; i < areas.length; i++) {
-            areas[i] = (byte) Corpus.AREAS.indexOf(areaOf.getOrDefault(chunks.get(i).source(), "other"));
+            String src = chunks.get(i).source();
+            var info = jepInfo.get(src);
+            areas[i] = (byte) Corpus.AREAS.indexOf(info != null ? info.area() : "other");
+            chunksOf.computeIfAbsent(src, k -> new ArrayList<>()).add(i);
         }
         step(3, "map", "the page's map of the corpus: 2 principal components by power iteration, %d TornadoVM kernel launches on the %s",
                 map.report.millis(), map.report.iterations() * 4, map.report.where());
@@ -109,6 +122,20 @@ public class Knowledge {
 
     public byte[] areas() {
         return areas;
+    }
+
+    /** The JEP's page facts, or null for a source without a page. */
+    public Corpus.Jep jep(String source) {
+        return jepInfo.get(source);
+    }
+
+    /** The newest delivered JEP of this JEP's feature, or the JEP itself when nothing supersedes it. */
+    public String newest(String source) {
+        return newest.getOrDefault(source, source);
+    }
+
+    public List<Integer> chunksOf(String source) {
+        return chunksOf.getOrDefault(source, List.of());
     }
 
     public JitLLMEmbeddingModel embedder() {

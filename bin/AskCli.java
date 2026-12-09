@@ -32,6 +32,7 @@ public class AskCli {
     static final HttpClient HTTP = HttpClient.newHttpClient();
     static String base;
     static boolean showPrompt;
+    static int nSources = 5;
 
     public static void main(String[] args) throws Exception {
         base = System.getenv().getOrDefault("ASK_URL", "http://localhost:8080");
@@ -94,18 +95,21 @@ public class AskCli {
                     step(2, "Find the right JEPs", "CPU", "JVector: the closest of " + num(st.get("indexSize")) + " paragraphs",
                             String.format("%.1f ms", ((Number) st.get("searchMicros")).doubleValue() / 1000));
                     System.out.printf("%n   %sSources%s %s(how close each is to the question in meaning)%s%n", B, R, DIM, R);
+                    nSources = ((List<?>) e.get("sources")).size();
                     for (Object o : (List<?>) e.get("sources")) {
                         Map<?, ?> s = (Map<?, ?>) o;
-                        System.out.printf("   %s[%s]%s %-58s %s%3.0f%% close%s  %s%s%s%n", ORANGE + B, num(s.get("n")), R,
-                                clip(String.valueOf(s.get("title")), 58), VIOLET, ((Number) s.get("score")).doubleValue() * 100, R,
-                                DIM, s.get("url"), R);
+                        String rel = s.get("release") instanceof String r && !r.isEmpty() ? "JDK " + r : "";
+                        String newer = s.get("replaced") instanceof String x && !x.isEmpty() ? "  (newer than " + x + ")" : "";
+                        System.out.printf("   %s[%s]%s %-52s %s%-6s%s %s%3.0f%% close%s  %s%s%s%s%n", ORANGE + B, num(s.get("n")), R,
+                                clip(String.valueOf(s.get("title")), 52), DIM, rel, R, VIOLET, ((Number) s.get("score")).doubleValue() * 100, R,
+                                DIM, s.get("url"), newer, R);
                     }
                     if (showPrompt) {
                         System.out.printf("%n   %sWhat Qwen3.8-27B is given%s%n%s%s%s%n", B, R, DIM, indent(String.valueOf(e.get("text"))), R);
                     }
                     System.out.println();
                     String note = Boolean.TRUE.equals(st.get("coldModel")) ? " (first question: loading Qwen3.8-27B, 16 GB, onto the GPU first)" : "";
-                    System.out.printf(" %s3%s %-26s %sGPU%s Qwen3.8-27B reads the question and the 5 sources%s%s …%s",
+                    System.out.printf(" %s3%s %-26s %sGPU%s Qwen3.8-27B reads the question and the " + nSources + " sources%s%s …%s",
                             B, R, "Read the sources", GREEN, R, DIM, note, R);
                     System.out.flush();
                 }
@@ -113,7 +117,7 @@ public class AskCli {
                     if (first) {
                         first = false;
                         System.out.printf("\r\u001b[2K %s3%s %-26s %sGPU%s %-52s %s%8s%s%n%n   %sAnswer%s%n   ", B, R, "Read the sources",
-                                GREEN, R, "Qwen3.8-27B reads the question and the 5 sources", B, secs(System.nanoTime() - t0), R, B, R);
+                                GREEN, R, "Qwen3.8-27B reads the question and the " + nSources + " sources", B, secs(System.nanoTime() - t0), R, B, R);
                     }
                     answer.write(String.valueOf(e.get("text")));
                 }
@@ -169,10 +173,13 @@ public class AskCli {
             emit(pending.toString());
             pending.setLength(0);
             System.out.print(R);
+            bold = false;
         }
 
         void newline() {
+            if (bold) System.out.print(R);
             System.out.print("\n   ");
+            if (bold) System.out.print(B);
             col = 0;
         }
 
@@ -194,11 +201,22 @@ public class AskCli {
             }
         }
 
-        static String colour(String w) {
+        /** Inside **bold**: words arrive one at a time, so a bold span can cover several of them. */
+        boolean bold;
+
+        String colour(String w) {
             Matcher m = Pattern.compile("\\[(\\d)\\]").matcher(w);
-            String out = m.replaceAll(ORANGE + B + "[$1]" + R);
-            out = out.replaceAll("`([^`]+)`", CODE + "$1" + R);
-            return out.replaceAll("\\*\\*([^*]+)\\*\\*", B + "$1" + R);
+            String out = m.replaceAll(ORANGE + B + "[$1]" + R + (bold ? B : ""));
+            out = out.replaceAll("`([^`]+)`", CODE + "$1" + R + (bold ? B : ""));
+            StringBuilder sb = new StringBuilder();
+            int i, from = 0;
+            while ((i = out.indexOf("**", from)) >= 0) {
+                sb.append(out, from, i);
+                bold = !bold;
+                sb.append(bold ? B : R);
+                from = i + 2;
+            }
+            return sb.append(out.substring(from)).toString();
         }
     }
 

@@ -130,6 +130,7 @@
   .hist th { text-align: right; color: var(--dim); font-weight: 600; padding: 4px 5px; border-bottom: 1px solid var(--line); }
   .hist td { text-align: right; padding: 4px 5px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   .hist th:first-child, .hist td:first-child { text-align: left; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.src .rel { font-size: 11px; opacity: .75; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 4px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -234,7 +235,8 @@ function highlight(n) { document.querySelectorAll('.src').forEach(s => s.classLi
 
 function sources(list) {
   $('sources').className = '';
-  $('sources').innerHTML = list.map(s => `<div class="src" data-n="${s.n}"><a href="${s.url}" target="_blank"><span class="n">${s.n}</span>${esc(s.title)}</a>
+  $('sources').innerHTML = list.map(s => `<div class="src" data-n="${s.n}"><a href="${s.url}" target="_blank"><span class="n">${s.n}</span>${esc(s.title)}</a>${s.release ? ` <span class="rel">JDK ${esc(s.release)}</span>` : ''}
+    ${s.replaced ? `<span class="rel" title="The search found ${esc(s.replaced)} first; this is the newest delivered version of the same feature">newer than ${esc(s.replaced)}</span>` : ''}
     <span class="sim">${(s.score * 100).toFixed(0)}% close</span>
     <div class="bar"><i style="width:${Math.max(5, Math.min(100, (s.score - 0.5) * 200))}%"></i></div><p>${esc(s.text.split('\n').slice(1).join(' '))}</p></div>`).join('');
   $('sources').querySelectorAll('.src').forEach(el => { el.onmouseenter = () => highlight(el.dataset.n); el.onmouseleave = () => highlight(null); });
@@ -258,9 +260,10 @@ function ask() {
       $('s1-how').textContent = `${e.stats.queryTokens} tokens → 1 vector · jitLLM · TornadoVM`;
       step(2, 'done', (e.stats.searchMicros / 1000).toFixed(1) + ' ms');
       $('s2-how').textContent = `searched ${e.stats.indexSize.toLocaleString()} paragraphs`;
+      const nSrc = ['no', 'one', 'two', 'three', 'four', 'five'][e.sources.length] || e.sources.length;
       $('s3-text').textContent = e.stats.coldModel
-        ? 'First question: Qwen3.8-27B is loaded onto the GPU (16 GB), then reads the question and the five sources.'
-        : 'Qwen3.8-27B reads the question and the five paragraphs found in step 2.';
+        ? `First question: Qwen3.8-27B is loaded onto the GPU (16 GB), then reads the question and the ${nSrc} sources.`
+        : `Qwen3.8-27B reads the question and the ${nSrc} paragraphs found in step 2.`;
       step(3, 'live', '');
       sources(e.sources);
       found = e.stats;

@@ -158,6 +158,11 @@ public final class JVectorStore {
         return new Trace(hops, visited);
     }
 
+    /** The similarity the search ranks by (JVector's dot product, (1 + dot) / 2), of the query and one vector. */
+    public float score(float[] query, int ordinal) {
+        return SIM.compare(VTS.createFloatVector(query), vectors.getVector(ordinal));
+    }
+
     public int size() {
         return vectors.size();
     }

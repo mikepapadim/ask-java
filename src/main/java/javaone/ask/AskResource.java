@@ -68,7 +68,7 @@ public class AskResource {
             String prompt = "SYSTEM: " + JavaExpert.SYSTEM + "\n\nUSER: Sources:\n" + context + "Question: " + question;
             // for the map: where the question lands and the path a best-first search takes to its neighbours
             // (traced after the timed search, so it adds nothing to the numbers above)
-            var trace = knowledge.store().trace(r.query(), JavaDocsRetriever.CANDIDATES, TRACE_HOPS);
+            var trace = knowledge.store().trace(r.query(), JavaDocsRetriever.TRACE_BEAM, TRACE_HOPS);
             Map<String, Object> stats = new LinkedHashMap<>();
             stats.put("embedMillis", r.embedMillis());
             stats.put("queryTokens", r.queryTokens());

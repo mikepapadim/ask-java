@@ -4,15 +4,29 @@ export JAVA_HOME=${ASK_JAVA_HOME:-$HOME/.sdkman/candidates/java/25.0.2-open}
 export PATH=$JAVA_HOME/bin:$PATH
 # TornadoVM 8.2.0 CUDA SDK for JDK 22+ (sdk install tornadovm 8.2.0-jdk22plus-cuda); it must hold tornado-argfile
 # (ASK_TORNADOVM_HOME wins over TORNADOVM_HOME, which shell profiles often point at an older SDK)
-export TORNADOVM_HOME=${ASK_TORNADOVM_HOME:-${TORNADOVM_HOME:-$HOME/.sdkman/candidates/tornadovm/8.2.0-jdk22plus-cuda}}
-[ -f "$TORNADOVM_HOME/tornado-argfile" ] || { echo "no TornadoVM SDK at $TORNADOVM_HOME (set ASK_TORNADOVM_HOME)" >&2; return 1 2>/dev/null || exit 1; }
-ASK_TORNADOVM_VERSION=$(basename "$(ls "$TORNADOVM_HOME"/share/java/tornado/tornado-api-*.jar 2>/dev/null | head -1)" .jar)
-ASK_TORNADOVM_VERSION=${ASK_TORNADOVM_VERSION#tornado-api-}
-case "$ASK_TORNADOVM_VERSION" in
-  8.[2-9]*|8.[1-9][0-9]*|9.*) ;;
-  *) echo "TornadoVM SDK at $TORNADOVM_HOME is '${ASK_TORNADOVM_VERSION:-unknown}': Ask Java needs 8.2+ for JDK 22+ (set ASK_TORNADOVM_HOME)" >&2
-     return 1 2>/dev/null || exit 1 ;;
-esac
+# A TORNADOVM_HOME older than 8.2 (or without an SDK) is passed over for the sdkman 8.2.0 SDK, when that is installed.
+ask_tornadovm_version() {
+  local v
+  v=$(basename "$(ls "$1"/share/java/tornado/tornado-api-*.jar 2>/dev/null | head -1)" .jar)
+  v=${v#tornado-api-}
+  case "$v" in 8.[2-9]*|8.[1-9][0-9]*|9.*) [ -f "$1/tornado-argfile" ] && echo "$v" ;; esac
+}
+ASK_DEFAULT_TORNADOVM=$HOME/.sdkman/candidates/tornadovm/8.2.0-jdk22plus-cuda
+if [ -n "${ASK_TORNADOVM_HOME:-}" ]; then
+  export TORNADOVM_HOME=$ASK_TORNADOVM_HOME
+elif [ -n "${TORNADOVM_HOME:-}" ] && [ -n "$(ask_tornadovm_version "$TORNADOVM_HOME")" ]; then
+  :
+else
+  [ -n "${TORNADOVM_HOME:-}" ] && [ "$TORNADOVM_HOME" != "$ASK_DEFAULT_TORNADOVM" ] && [ -n "$(ask_tornadovm_version "$ASK_DEFAULT_TORNADOVM")" ] \
+    && echo "(TORNADOVM_HOME=$TORNADOVM_HOME is not a TornadoVM 8.2+ SDK: using $ASK_DEFAULT_TORNADOVM)" >&2
+  export TORNADOVM_HOME=$ASK_DEFAULT_TORNADOVM
+fi
+ASK_TORNADOVM_VERSION=$(ask_tornadovm_version "$TORNADOVM_HOME")
+if [ -z "$ASK_TORNADOVM_VERSION" ]; then
+  echo "no TornadoVM 8.2+ SDK at $TORNADOVM_HOME: Ask Java needs the 8.2.0 CUDA SDK for JDK 22+" >&2
+  echo "  sdk install tornadovm 8.2.0-jdk22plus-cuda, or set ASK_TORNADOVM_HOME" >&2
+  return 1 2>/dev/null || exit 1
+fi
 export ASK_TORNADOVM_VERSION
 ASK_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export ASK_ROOT

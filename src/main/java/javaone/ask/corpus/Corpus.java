@@ -53,10 +53,12 @@ public final class Corpus {
         return m.find() ? unescape(m.group(1)).replaceAll("\\s+", " ").strip() : "JEP " + n;
     }
 
-    /** The JEP text: from the Summary on, without the navigation. */
+    /** The JEP text: from the Summary to the end of the main column, without the navigation, sidebar and footer. */
     static String jepBody(String html) {
         int i = html.indexOf(">Summary<");
-        return i > 0 ? html.substring(i) : html;
+        String body = i > 0 ? html.substring(i) : html;
+        int end = body.indexOf("<div id=\"sidebar\"");
+        return end > 0 ? body.substring(0, end) : body;
     }
 
     static String htmlText(String html) {
@@ -66,7 +68,13 @@ public final class Corpus {
         return unescape(t).replaceAll("[ \\t\\x0B\\f\\r]+", " ").replaceAll("\\s*\\n\\s*", "\n").replaceAll("\n{2,}", "\n").strip();
     }
 
+    private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(x?)([0-9a-fA-F]+);");
+
     static String unescape(String s) {
+        s = NUMERIC_ENTITY.matcher(s).replaceAll(m -> {
+            int cp = Integer.parseInt(m.group(2), m.group(1).isEmpty() ? 10 : 16);
+            return Matcher.quoteReplacement(cp == 0x2009 || cp == 0x200A ? "" : Character.toString(cp));
+        });
         return s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&");
     }
 
@@ -82,7 +90,16 @@ public final class Corpus {
             String body = text.substring(start, end).strip();
             if (body.length() > 80) out.add(new Chunk(out.size(), source, title, url, title + "\n" + body));
             if (end >= text.length()) break;
-            start = Math.max(end - OVERLAP, start + 1);
+            // the overlap starts at a sentence or line if there is one in it, else at a word: never mid-word
+            int next = Math.max(end - OVERLAP, start + 1);
+            int sentence = Math.max(text.indexOf(". ", next), -1);
+            int line = text.indexOf('\n', next);
+            int at = Math.min(sentence < 0 ? Integer.MAX_VALUE : sentence + 2, line < 0 ? Integer.MAX_VALUE : line + 1);
+            if (at >= end) {
+                int space = text.indexOf(' ', next);
+                at = space >= 0 && space < end ? space + 1 : next;
+            }
+            start = at;
         }
     }
 
@@ -121,28 +138,97 @@ public final class Corpus {
      */
     public static final List<String> AREAS = List.of("language", "core-libs", "hotspot", "other");
 
+    /**
+     * What a JEP page says about itself: its area (for the map's colours), the release that delivered it, and the
+     * feature it belongs to. Successive versions of one feature share a {@code family}: "Foreign Function &amp; Memory
+     * API (Incubator)" (JDK 17), "(Preview)" (JDK 19) ... and the final "Foreign Function &amp; Memory API" (JDK 22).
+     */
+    public record Jep(String id, String area, String status, String release, String family, boolean preview) {
+        public boolean delivered() {
+            return status.endsWith("Delivered");
+        }
+
+        /** The release as a number (0 when the JEP has none), for picking the newest version of a feature. */
+        public int releaseNumber() {
+            return release.matches("\\d+") ? Integer.parseInt(release) : 0;
+        }
+    }
+
     private static final Pattern COMPONENT = Pattern.compile("Component</td><td>([^<]*)");
+    private static final Pattern STATUS = Pattern.compile("Status</td><td>([^<]*)");
+    private static final Pattern RELEASE = Pattern.compile("Release</td><td>([^<]*)");
+    private static final Pattern VERSION = Pattern.compile("\\s*\\(([^)]*\\b)?(Preview|Incubator|Experimental)\\)\\s*$");
+    private static final Pattern PRODUCTION = Pattern.compile("\\s*\\(Production\\)\\s*$");
 
     /**
-     * Each JEP's area ("JEP 454" -> "core-libs"), from the Component row of its page in jeps/; JEPs without a page or
-     * a component are "other".
+     * Features renamed between rounds, by their old names: from the JEPs' "Relates to" links, kept by hand because
+     * those links also join features that are only related (record patterns and pattern matching for switch).
      */
-    public static Map<String, String> areas(Path jeps) {
-        Map<String, String> out = new HashMap<>();
+    static final Map<String, String> RENAMED = Map.of(
+            "foreign linker api", "foreign function & memory api",
+            "foreign-memory access api", "foreign function & memory api",
+            "http/2 client", "http client api",
+            "unnamed patterns and variables", "unnamed variables & patterns",
+            "unnamed classes and instance main methods", "compact source files and instance main methods",
+            "implicitly declared classes and instance main methods", "compact source files and instance main methods",
+            "simple source files and instance main methods", "compact source files and instance main methods",
+            "statements before super(...)", "flexible constructor bodies",
+            "stable values", "lazy constants");
+
+    /** Every JEP page in jeps/, by id ("JEP 454"); empty when there are no pages (the app still works). */
+    public static Map<String, Jep> jeps(Path jeps) {
+        Map<String, Jep> out = new HashMap<>();
         if (!Files.isDirectory(jeps)) return out;
         try (Stream<Path> files = Files.list(jeps)) {
-            for (Path p : files.filter(f -> f.toString().endsWith(".html")).toList()) {
+            for (Path p : files.filter(f -> f.getFileName().toString().matches("\\d+\\.html")).toList()) {
                 String n = p.getFileName().toString().replace(".html", "");
-                Matcher m = COMPONENT.matcher(Files.readString(p));
-                out.put("JEP " + n, m.find() ? area(m.group(1).replace("&#8201;", "").strip()) : "other");
+                String html = Files.readString(p);
+                String id = "JEP " + n;
+                String name = jepTitle(html, n).replaceFirst("^JEP \\d+:\\s*", "");
+                Matcher v = VERSION.matcher(name);
+                boolean preview = v.find();
+                String family = PRODUCTION.matcher(preview ? name.substring(0, v.start()) : name).replaceFirst("")
+                        .strip().toLowerCase(Locale.ROOT);
+                family = RENAMED.getOrDefault(family, family);
+                out.put(id, new Jep(id, area(field(COMPONENT, html)), field(STATUS, html), field(RELEASE, html), family, preview));
             }
         } catch (IOException e) {
-            // no colours, the map still works
+            // no metadata: no colours, no release labels, no newest-version preference
+        }
+        return out;
+    }
+
+    private static String field(Pattern p, String html) {
+        Matcher m = p.matcher(html);
+        return m.find() ? unescape(m.group(1)).replaceAll("\\s+", " ").strip() : "";
+    }
+
+    /**
+     * For each JEP that a later, delivered JEP of the same feature supersedes (a preview or incubator round, or an
+     * earlier version), that newest delivered JEP: "JEP 424" -> "JEP 454".
+     */
+    public static Map<String, String> newest(Map<String, Jep> jeps) {
+        Map<String, Jep> best = new HashMap<>();
+        for (Jep j : jeps.values()) {
+            if (!j.delivered() || j.family().isEmpty()) continue;
+            best.merge(j.family(), j, (a, b) -> {
+                // a final version beats a preview; then the later release
+                if (a.preview() != b.preview()) return a.preview() ? b : a;
+                return b.releaseNumber() > a.releaseNumber() ? b : a;
+            });
+        }
+        Map<String, String> out = new HashMap<>();
+        for (Jep j : jeps.values()) {
+            Jep b = best.get(j.family());
+            if (b == null || b.id().equals(j.id())) continue;
+            boolean later = b.releaseNumber() > j.releaseNumber() || (j.preview() && !b.preview());
+            if (later) out.put(j.id(), b.id());
         }
         return out;
     }
 
     static String area(String component) {
+        component = component.replace(" ", "");
         String top = component.split("/")[0];
         return switch (top) {
             case "specification" -> component.endsWith("language") ? "language" : "hotspot";
