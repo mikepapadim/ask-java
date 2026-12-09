@@ -252,6 +252,11 @@ while it is newer than the build, so run `bin/train-aot.sh` again after `bin/bui
 empty directory (`build/run`), because the TornadoVM argfile puts `.` on the module path and an AOT cache needs it
 empty.
 
+While writing the cache, the JVM logs `[error][aot] archivedBootLayer not available, disabling full module graph`. That is
+expected: with TornadoVM's module flags the full module graph is not archived (the same on JDK 25, 26 and 27-ea). The
+classes are, and that is where the gain above comes from. The cache works when the start-up line says `Leyden AOT cache
+ask.aot` and the page shows the Leyden badge.
+
 ## Layout
 
 ```
