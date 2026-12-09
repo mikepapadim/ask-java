@@ -64,6 +64,36 @@ bin/run.sh          # http://localhost:8080, ready in about 2 s
 
 Then open http://localhost:8080, or `bin/ask "What are virtual threads?"` from a second terminal.
 
+### Updating an existing install
+
+After `git pull`, redo the steps whose inputs changed. For the update of 2026-12-09 (JVector #783 + #794, new
+retrieval, cleaned corpus), that is all of them:
+
+```bash
+# 1. jvector-gpu: replaces 4.1.0-SNAPSHOT in ~/.m2 (a new clone; the old gpu-graph-build checkout is not needed)
+git clone -b 4.1.0-rc.1 https://github.com/datastax/jvector.git jvector-rc1 && cd jvector-rc1
+git am ../ask-java/jvector/jvector-gpu-4.1.0-rc.1.mbox
+CXX=g++-13 mvn -Pgpu -Drevision=4.1.0-SNAPSHOT -Dmaven.install.skip=false -DskipTests -pl jvector-multirelease,jvector-gpu -am install
+cd ../ask-java
+
+bin/build.sh        # 2. the app
+bin/index.sh        # 3. the index: new chunking (8,290 paragraphs); JEP pages already on disk are reused (about 75 s)
+bin/train-aot.sh    # 4. the Leyden cache, if you use it: a cache is only used while it is newer than the build
+bin/run.sh
+```
+
+In general:
+
+| What changed | Rerun |
+|---|---|
+| Java sources, `pom.xml`, the page | `bin/build.sh`, then `bin/train-aot.sh` if you use the cache |
+| `jvector/*.mbox` | step 1 above, then `bin/build.sh` and `bin/train-aot.sh` |
+| `Corpus.java` (how pages become paragraphs) or the embedding model | `bin/index.sh` |
+| new JEPs on openjdk.org | `bin/index.sh` (fetches only pages not on disk) |
+
+The app checks that `data/vectors.f32` and `data/chunks.tsv` agree, but it cannot tell an index made by older chunking:
+the start-up line `1  corpus  N chunks` should read 8,290 (or more as JEPs are added), not 9,442.
+
 ### Requirements
 
 - **GPU:** an NVIDIA GPU with 24 GB (RTX 4090) or more. The 27B model takes about 16 GB and the embedding model about 0.7 GB.
@@ -183,7 +213,7 @@ ssh -L 8080:localhost:8080 <user>@<gpu-machine>
 
 ## Measured
 
-RTX 4090, JDK 25.0.2, TornadoVM 8.2.0, jitLLM 3.1.0. Index and start-up 2026-12-09 (8,290 paragraphs, JVector #783 + #794); Leyden race 2026-12-04.
+RTX 4090, JDK 25.0.2, TornadoVM 8.2.0, jitLLM 3.1.0. 2026-12-09 (8,290 paragraphs, JVector #783 + #794).
 
 | | |
 |---|---|
@@ -208,12 +238,12 @@ bin/run.sh              # uses build/ask.aot from now on; ASK_AOT=0 bin/run.sh s
 bin/startup-race.sh     # starts the app without and with the cache: time to ready, and the first question's first token
 ```
 
-Measured with `bin/startup-race.sh` on the RTX 4090, three runs each, medians:
+Measured with `bin/startup-race.sh` on the RTX 4090, three runs each, medians (2026-12-09):
 
 | | ready (from `java`) | first question, first token |
 |---|---|---|
-| plain JVM | 2.24 s | 4.21 s |
-| Leyden AOT cache | 2.00 s (−11%) | 4.04 s (−4%) |
+| plain JVM | 2.29 s | 4.27 s |
+| Leyden AOT cache | 2.04 s (−11%) | 4.09 s (−4%) |
 
 The gain is small because most of both is GPU work that a class cache cannot skip: CUDA set-up, cuVS and the graph
 build at start-up, and loading 16 GB of weights for the first question. The JVM's own share, loading and linking the
