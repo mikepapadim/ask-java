@@ -156,6 +156,12 @@ names have changed since. An answer built from them is out of date. So:
   than five features are near, more paragraphs of the same ones.
 - **The release is in the prompt.** Each source reads "[1] JEP 454: Foreign Function & Memory API (JDK 22)", and the
   model is told to describe the newest when sources from different releases disagree.
+- **Each paragraph knows its project.** Every paragraph is embedded under a header naming its JEP's project (from the
+  JEP's discussion list, e.g. valhalla-dev) and release: "JEP 401: Value Objects (Preview) / Project Valhalla · JDK 28".
+  Questions name projects that the paragraphs rarely repeat. JEP 401 says "Valhalla" twice, while the Vector API JEPs,
+  which plan to use value classes, say it 13 times. Without the header, "What is a value class in Valhalla?" ranked
+  JEP 401 18th, behind eight Vector API JEPs; with it, 1st. Only the vectors change: the page shows the paragraphs as
+  they are, and the prompt gets the header next to each source's title.
 - **Only the JEP's text.** The pages' site navigation and footer are cut off before chunking (they were 10% of the
   paragraphs, and what an off-topic question found); chunks start at a sentence, line or word.
 

@@ -18,11 +18,13 @@ import javaone.ask.store.JVectorStore;
 public final class Indexer {
 
     public static void main(String[] args) throws Exception {
-        Path gguf = Path.of(args[0]), out = Path.of(args[1]), jeps = Path.of(args[2]);
+        Path gguf = Path.of(args[0]), out = Path.of(args[1]), jepDir = Path.of(args[2]);
         List<Path> md = new ArrayList<>();
         for (int i = 3; i < args.length; i++) md.add(Path.of(args[i]));
         Files.createDirectories(out);
-        List<Corpus.Chunk> chunks = Corpus.build(jeps, md);
+        List<Corpus.Chunk> chunks = Corpus.build(jepDir, md);
+        // each chunk is embedded with its project and release (Corpus.embeddingText)
+        var jeps = Corpus.jeps(jepDir);
         Corpus.write(out.resolve("chunks.tsv"), chunks);
         long chars = chunks.stream().mapToLong(c -> c.text().length()).sum();
         System.out.printf("%,d chunks, %,d characters%n", chunks.size(), chars);
@@ -32,7 +34,7 @@ public final class Indexer {
             List<float[]> vecs = new ArrayList<>(chunks.size());
             long t0 = System.nanoTime(), tokens = 0;
             for (int i = 0; i < chunks.size(); i++) {
-                vecs.add(emb.vector(chunks.get(i).text()));
+                vecs.add(emb.vector(Corpus.embeddingText(chunks.get(i), jeps.get(chunks.get(i).source()))));
                 tokens += emb.lastTokens();
                 if ((i + 1) % 200 == 0 || i + 1 == chunks.size()) {
                     double s = (System.nanoTime() - t0) / 1e9;

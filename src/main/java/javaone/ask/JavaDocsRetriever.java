@@ -46,7 +46,7 @@ public class JavaDocsRetriever implements ContentRetriever {
      * {@code replaced} is the superseded JEP the search found first, when the source is its newer version.
      */
     public record Source(int n, int ordinal, String source, String title, String url, float score, String text, String release,
-                         String replaced) {}
+                         String replaced, String context) {}
 
     /** {@code query} is the question's vector. */
     public record Retrieval(List<Source> sources, long embedMillis, int queryTokens, long searchMicros, float[] query) {}
@@ -121,7 +121,7 @@ public class JavaDocsRetriever implements ContentRetriever {
             Corpus.Chunk c = knowledge.chunks().get(p.ordinal());
             var jep = knowledge.jep(c.source());
             out.add(new Source(out.size() + 1, p.ordinal(), c.source(), c.title(), c.url(), p.score(), c.text(),
-                    jep != null ? jep.release() : "", p.replaced()));
+                    jep != null ? jep.release() : "", p.replaced(), jep != null ? Corpus.context(jep) : ""));
         }
         return out;
     }
@@ -131,7 +131,7 @@ public class JavaDocsRetriever implements ContentRetriever {
         StringBuilder sb = new StringBuilder();
         for (Source s : sources) {
             sb.append('[').append(s.n()).append("] ").append(s.title());
-            if (!s.release().isEmpty()) sb.append(" (JDK ").append(s.release()).append(')');
+            if (!s.context().isEmpty()) sb.append(" (").append(s.context()).append(')');
             sb.append('\n').append(s.text()).append("\n\n");
         }
         return sb.toString();

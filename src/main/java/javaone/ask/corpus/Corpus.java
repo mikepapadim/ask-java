@@ -103,6 +103,27 @@ public final class Corpus {
         }
     }
 
+    /**
+     * What is embedded for a chunk: its text with a header naming its project and release under the title. Questions
+     * use a project's name ("value classes in Valhalla") that a JEP's own paragraphs rarely repeat (JEP 401 says
+     * "Valhalla" twice, the Vector API JEPs that plan to use value classes say it 13 times); with the header every
+     * paragraph of JEP 401 is a Valhalla paragraph. The stored text, the page and the prompt are unchanged.
+     */
+    public static String embeddingText(Chunk c, Jep jep) {
+        if (jep == null || (jep.project().isEmpty() && jep.release().isEmpty())) return c.text();
+        String header = context(jep);
+        int nl = c.text().indexOf('\n');
+        return nl < 0 ? c.text() + "\n" + header : c.text().substring(0, nl + 1) + header + "\n" + c.text().substring(nl + 1);
+    }
+
+    /** "Project Valhalla · JDK 28", "JDK 22", or "". */
+    public static String context(Jep jep) {
+        List<String> parts = new ArrayList<>();
+        if (!jep.project().isEmpty()) parts.add("Project " + jep.project());
+        if (!jep.release().isEmpty()) parts.add("JDK " + jep.release());
+        return String.join(" · ", parts);
+    }
+
     /** chunks.tsv: id, source, title, url, text (tabs to spaces, backslash and newline escaped). */
     public static void write(Path tsv, List<Chunk> chunks) throws IOException {
         StringBuilder sb = new StringBuilder();
@@ -143,7 +164,7 @@ public final class Corpus {
      * feature it belongs to. Successive versions of one feature share a {@code family}: "Foreign Function &amp; Memory
      * API (Incubator)" (JDK 17), "(Preview)" (JDK 19) ... and the final "Foreign Function &amp; Memory API" (JDK 22).
      */
-    public record Jep(String id, String area, String status, String release, String family, boolean preview) {
+    public record Jep(String id, String area, String status, String release, String family, boolean preview, String project) {
         public boolean delivered() {
             return status.endsWith("Delivered");
         }
@@ -156,6 +177,17 @@ public final class Corpus {
 
     private static final Pattern COMPONENT = Pattern.compile("Component</td><td>([^<]*)");
     private static final Pattern STATUS = Pattern.compile("Status</td><td>([^<]*)");
+    private static final Pattern DISCUSSION = Pattern.compile("Discussion</td><td>\\s*([a-z0-9]+) dash dev");
+
+    /**
+     * The OpenJDK projects a JEP's discussion list can name ("valhalla dash dev at openjdk dot org"); lists of areas
+     * (core-libs, hotspot, security...) are not projects.
+     */
+    static final Map<String, String> PROJECTS = Map.ofEntries(
+            Map.entry("amber", "Amber"), Map.entry("babylon", "Babylon"), Map.entry("coin", "Coin"),
+            Map.entry("jigsaw", "Jigsaw"), Map.entry("leyden", "Leyden"), Map.entry("lilliput", "Lilliput"),
+            Map.entry("loom", "Loom"), Map.entry("nashorn", "Nashorn"), Map.entry("panama", "Panama"),
+            Map.entry("valhalla", "Valhalla"), Map.entry("zgc", "ZGC"), Map.entry("shenandoah", "Shenandoah"));
     private static final Pattern RELEASE = Pattern.compile("Release</td><td>([^<]*)");
     private static final Pattern VERSION = Pattern.compile("\\s*\\(([^)]*\\b)?(Preview|Incubator|Experimental)\\)\\s*$");
     private static final Pattern PRODUCTION = Pattern.compile("\\s*\\(Production\\)\\s*$");
@@ -190,7 +222,9 @@ public final class Corpus {
                 String family = PRODUCTION.matcher(preview ? name.substring(0, v.start()) : name).replaceFirst("")
                         .strip().toLowerCase(Locale.ROOT);
                 family = RENAMED.getOrDefault(family, family);
-                out.put(id, new Jep(id, area(field(COMPONENT, html)), field(STATUS, html), field(RELEASE, html), family, preview));
+                Matcher d = DISCUSSION.matcher(html);
+                String project = d.find() ? PROJECTS.getOrDefault(d.group(1), "") : "";
+                out.put(id, new Jep(id, area(field(COMPONENT, html)), field(STATUS, html), field(RELEASE, html), family, preview, project));
             }
         } catch (IOException e) {
             // no metadata: no colours, no release labels, no newest-version preference

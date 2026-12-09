@@ -34,7 +34,8 @@ export ASK_ROOT
 export ASK_CHAT_MODEL=${ASK_CHAT_MODEL:-$HOME/Qwen3.8-27B-Q4_0.gguf}
 export ASK_EMBEDDING_MODEL=${ASK_EMBEDDING_MODEL:-$HOME/models/Qwen3-Embedding-0.6B-Q8_0.gguf}
 # cuVS (NVIDIA's C library behind jvector-gpu's NN-Descent): downloaded once into ~/.jvector-gpu/cuvs
-source "$ASK_ROOT/bin/cuvs-env.sh" >/dev/null || echo "cuVS not found: the index is built on the CPU" >&2
+# its own argument: a sourced script would otherwise see the caller's arguments as the install directory
+source "$ASK_ROOT/bin/cuvs-env.sh" "${ASK_CUVS_DIR:-$HOME/.jvector-gpu/cuvs}" >/dev/null || echo "cuVS not found: the index is built on the CPU" >&2
 # the JVM flags TornadoVM needs, plus the Vector API jitLLM uses
 # TornadoVM sizes its device heap once, when the first model (the embedding model, at start-up) initialises it:
 # the budget must cover both models from the start.
